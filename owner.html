@@ -3107,6 +3107,16 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
     // For a load that was hauled but never logged on the kiosk. Saved through
     // owner_create_load (allow-owner-add-loads.sql): needs the 2FA code, and
     // the database stamps who entered it.
+    // The date & time, field, bin and crop of the last load entered here by hand are put back in the next time the form is
+    // opened, so a run of loads from one field doesn't need them retyped. Kept in this browser only (and forgotten if it
+    // can't be). Everything else starts blank, and a field or bin that no longer exists is skipped.
+    const LAST_ADD_KEY = "grainchain-last-add-load";
+    let lastAddLoad = null;
+    try { lastAddLoad = JSON.parse(localStorage.getItem(LAST_ADD_KEY) || "null"); } catch (e) { lastAddLoad = null; }
+    const rememberAddLoad = (v) => {
+      lastAddLoad = { logged_at: v.logged_at, field_id: v.field_id, bin_id: v.bin_id, crop: v.crop };
+      try { localStorage.setItem(LAST_ADD_KEY, JSON.stringify(lastAddLoad)); } catch (e) { /* fine without it */ }
+    };
     async function addLoad() {
       if (!(await ensureEditSession())) return;
       const [L, bRes, fRes] = await Promise.all([
@@ -3116,9 +3126,16 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
       ]);
       const binRows = bRes.data || [], fieldRows = fRes.data || [];
       const normCrop = (c) => (c === "Beans" ? "Soybeans" : c);
+      const prev = lastAddLoad || {};
       const sec = {
         table: "loads", pk: "client_id",
-        record: { logged_at: new Date().toISOString(), truck_mode: "full", is_buffer: false },
+        record: {
+          logged_at: prev.logged_at && !Number.isNaN(new Date(prev.logged_at).getTime()) ? prev.logged_at : new Date().toISOString(),
+          truck_mode: "full", is_buffer: false,
+          ...(prev.field_id && fieldRows.some((f) => f.id === prev.field_id) ? { field_id: prev.field_id } : {}),
+          ...(prev.bin_id && binRows.some((b) => b.id === prev.bin_id) ? { bin_id: prev.bin_id } : {}),
+          ...(prev.crop && CROP_OPTS.some((o) => o.value === prev.crop) && prev.field_id && fieldRows.some((f) => f.id === prev.field_id) ? { crop: prev.crop } : {}),
+        },
         fields: [
           { key: "logged_at", label: "Date & time", type: "datetime", required: true },
           selectDef("worker_id", "Worker", L.workers, { required: true, allowEmpty: true }),
@@ -3210,6 +3227,7 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
       inputs.tare_lb.addEventListener("input", calcWeight);
       inputs.weight_lb.addEventListener("input", calcBushels);
       inputs.crop.addEventListener("change", calcBushels);
+      refreshNote(); // the remembered field + bin may already need the organic / crop warning
 
       const msg = document.createElement("div");
       msg.setAttribute("data-role", "add-load-message");
@@ -3256,6 +3274,7 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
           else say("NOT saved — " + error.message, "error");
           return;
         }
+        rememberAddLoad(v);
         m.close();
         await fetchLoads();
         statusLine.textContent = `Saved ✓ — load added to ${binRows.find((b) => b.id === v.bin_id)?.name || "the bin"}${tno ? ` (ticket ${tno})` : ""}`;
