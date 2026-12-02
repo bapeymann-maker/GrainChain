@@ -242,6 +242,7 @@
             <th data-fsort="status">Status</th>
             <th data-fsort="count">Loads</th>
             <th data-fsort="totalBushels">Total Bushels</th>
+            <th data-fsort="totalLb">Total Weight</th>
             <th data-fsort="avgMoisture">Avg Moisture</th>
             <th data-fsort="avgTestWeight">Avg Test Wt</th>
           </tr>
@@ -969,7 +970,7 @@
         crop: l.crop || l.fields?.crop || "—",
         status: l.is_buffer ? "conventional" : l.fields?.status || null,
         truck: l.truck === "External" ? "External trailer" : l.truck ? `Truck ${l.truck}` : "Buffer truck",
-        load: l.bushels != null ? `${l.bushels.toLocaleString()} bu` : l.weight_lb != null ? `${l.weight_lb.toLocaleString()} lb (est.)` : "—",
+        load: l.bushels != null ? `${l.bushels.toLocaleString()} bu` : l.weight_lb != null ? `${l.weight_lb.toLocaleString()} lb (est.)${(() => { const c = l.crop || l.fields?.crop, per = BU_WEIGHT[c === "Beans" ? "Soybeans" : c]; return per ? ` ≈ ${(Math.round((l.weight_lb / per) * 10) / 10).toLocaleString()} bu` : ""; })()}` : "—",
         moisture: l.moisture_pct != null ? `${l.moisture_pct}%` : "—",
         test_weight: l.test_weight != null ? `${l.test_weight} lb/bu` : "—",
         bin: l.bins?.name || l.bin_id,
@@ -1082,6 +1083,9 @@
             status: r.status,
             count: 0,
             totalBushels: 0,
+            totalLb: 0,
+            estLoads: 0,
+            loads: [],
             moistureSum: 0,
             moistureCount: 0,
             testWeightSum: 0,
@@ -1091,6 +1095,10 @@
         const g = byField.get(r.field);
         g.count += 1;
         g.totalBushels += toBushels(r);
+        g.loads.push(r);
+        const lb = fieldLoadLb(r);
+        g.totalLb += lb.lb;
+        if (lb.est) g.estLoads += 1;
         if (r.moisture_raw != null) {
           g.moistureSum += r.moisture_raw;
           g.moistureCount += 1;
@@ -1117,20 +1125,71 @@
       fieldRowsEl.innerHTML = "";
       summary.forEach((g) => {
         const tr = document.createElement("tr");
+        tr.style.cursor = "pointer";
+        tr.title = "Click to list every load from this field";
+        tr.setAttribute("data-field-row", g.field);
         const statusBadge = g.status
           ? `<span class="badge badge-${g.status}">${g.status[0].toUpperCase()}${g.status.slice(1)}</span>`
           : "—";
         tr.innerHTML = `
-          <td>${escapeHtml(g.field)}</td>
+          <td>${expandedFields.has(g.field) ? "▾" : "▸"} ${escapeHtml(g.field)}</td>
           <td>${escapeHtml(g.crop)}</td>
           <td>${statusBadge}</td>
           <td>${g.count}</td>
           <td>${g.totalBushels.toLocaleString(undefined, { maximumFractionDigits: 0 })} bu</td>
+          <td>${g.totalLb.toLocaleString(undefined, { maximumFractionDigits: 0 })} lb${g.estLoads ? ` <span title="${g.estLoads} load(s) had bushels but no weight, so their weight is bushels × the crop's lb/bu" style="color:var(--gold);">*</span>` : ""}</td>
           <td>${g.avgMoisture != null ? g.avgMoisture.toFixed(1) + "%" : "—"}</td>
           <td>${g.avgTestWeight != null ? g.avgTestWeight.toFixed(1) + " lb/bu" : "—"}</td>
         `;
+        tr.addEventListener("click", () => {
+          if (expandedFields.has(g.field)) expandedFields.delete(g.field); else expandedFields.add(g.field);
+          renderFieldSummary(rows);
+        });
         fieldRowsEl.appendChild(tr);
+        if (expandedFields.has(g.field)) fieldRowsEl.appendChild(buildFieldLoadsDetail(g));
       });
+    }
+
+    // Every load from one field, oldest first, with the field's totals — the click-to-open panel under a By Field row.
+    const expandedFields = new Set();
+    function fieldLoadLb(r) {
+      if (r.weight_lb_raw != null) return { lb: r.weight_lb_raw, est: false };
+      const per = CROP_STANDARD_LB_PER_BU[r.crop_raw === "Beans" ? "Soybeans" : r.crop_raw] || 56;
+      return { lb: r.bushels_raw != null ? r.bushels_raw * per : 0, est: r.bushels_raw != null };
+    }
+    function buildFieldLoadsDetail(g) {
+      const loads = g.loads.slice().sort((a, b) => String(a.logged_at).localeCompare(String(b.logged_at)));
+      const fmt = (n, d = 0) => n.toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d });
+      const tr = document.createElement("tr");
+      tr.setAttribute("data-field-detail", g.field);
+      const td = document.createElement("td");
+      td.colSpan = 8;
+      td.style.cssText = "padding:8px 12px 14px;background:rgba(255,255,255,.03);cursor:default;";
+      const body = loads.map((r, i) => {
+        const lb = fieldLoadLb(r);
+        const bu = r.bushels_raw != null ? fmt(r.bushels_raw, 2) : `≈ ${fmt(toBushels(r), 2)}`;
+        return `<tr><td>${i + 1}</td><td>${escapeHtml(new Date(r.logged_at).toLocaleString())}</td><td>${escapeHtml(r.worker || "")}</td><td>${escapeHtml(r.bin || "")}</td><td>${escapeHtml(r.crop || "")}</td>` +
+          `<td style="text-align:right;">${bu}</td><td style="text-align:right;">${fmt(lb.lb)}${lb.est ? " *" : ""}</td><td>${escapeHtml(r.moisture || "—")}</td><td>${escapeHtml(r.ticket_no || "")}</td></tr>`;
+      }).join("");
+      td.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;"><strong>${escapeHtml(g.field)} — ${loads.length} load${loads.length === 1 ? "" : "s"}, ` +
+        `${fmt(g.totalBushels)} bu, ${fmt(g.totalLb)} lb</strong><button type="button" data-role="field-loads-csv">Download CSV</button></div>` +
+        `<table style="width:100%;"><thead><tr><th>#</th><th>Date &amp; time</th><th>Worker</th><th>Bin</th><th>Crop</th><th style="text-align:right;">Bushels</th><th style="text-align:right;">Weight lb</th><th>Moisture</th><th>Ticket #</th></tr></thead>` +
+        `<tbody>${body}</tbody><tfoot><tr style="font-weight:600;"><td></td><td colspan="4">Total</td><td style="text-align:right;">${fmt(g.totalBushels, 2)}</td><td style="text-align:right;">${fmt(g.totalLb)}${g.estLoads ? " *" : ""}</td><td colspan="2"></td></tr></tfoot></table>` +
+        (g.estLoads ? `<div style="font-size:12px;opacity:.75;margin-top:4px;">* weight worked out from bushels (no weight was recorded on that load)</div>` : "");
+      td.querySelector("[data-role=field-loads-csv]").addEventListener("click", (e) => {
+        e.stopPropagation();
+        const esc = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+        const lines = [["Date & time", "Worker", "Bin", "Crop", "Bushels", "Weight lb", "Weight is estimated", "Moisture %", "Test weight", "Ticket #"].map(esc).join(",")];
+        loads.forEach((r) => { const lb = fieldLoadLb(r); lines.push([new Date(r.logged_at).toLocaleString(), r.worker, r.bin, r.crop, r.bushels_raw ?? "", lb.lb, lb.est ? "yes" : "", r.moisture_raw ?? "", r.test_weight_raw ?? "", r.ticket_no].map(esc).join(",")); });
+        lines.push(["Total", "", "", "", g.totalBushels.toFixed(2), g.totalLb, "", "", "", ""].map(esc).join(","));
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
+        a.download = `grainchain-loads-${g.field.replace(/[^a-z0-9]+/gi, "-")}-${new Date().toISOString().slice(0, 10)}.csv`;
+        document.body.appendChild(a); a.click(); a.remove();
+      });
+      td.addEventListener("click", (e) => e.stopPropagation());
+      tr.appendChild(td);
+      return tr;
     }
 
     async function fetchHauls() {
@@ -2831,6 +2890,7 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
     function loadSection(raw, L) {
       return {
         table: "loads", pk: "client_id", record: raw,
+        autoBushels: { from: "weight_lb", to: "bushels", crop: (i) => i.crop.value, cropKey: "crop" },
         fields: [
           { key: "logged_at", label: "Date & time", type: "datetime", required: true },
           selectDef("worker_id", "Worker", L.workers, { required: true }),
@@ -2852,6 +2912,7 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
       const s = h._shipment, t = h._ticket;
       const sections = [{
         heading: "Haul", table: "shipments", pk: "client_id", record: s,
+        autoBushels: { from: "est_weight_lb", to: "est_bushels", crop: (i) => i.crop.value, cropKey: "crop" },
         fields: [
           { key: "departed_at", label: "Departed", type: "datetime", required: true },
           selectDef("worker_id", "Driver", L.workers, { required: true }),
@@ -2885,6 +2946,7 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
       if (t) {
         sections.push({
           heading: "Scale ticket", table: "shipment_tickets", pk: "client_id", record: t,
+          autoBushels: { from: "net_lb", to: "net_bushels", crop: () => s.crop },
           fields: [
             { key: "ticket_number", label: "Ticket number", type: "text" },
             { key: "gross_lb", label: "Gross (lb)", type: "number", min: 0 },
@@ -3013,6 +3075,33 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
       return { values, errors, patch };
     }
 
+    // Bushels follow the weight: when the weight box is typed in, the bushels box is filled with weight ÷ the crop's
+    // pounds per bushel (corn 56, soybeans 60, oats 32). It only ever fills a bushels box that is empty or still holds
+    // the number worked out here (also when the form opens with bushels that match the weight already in it), so
+    // bushels typed in by hand are never overwritten. `cropOf()` gives the crop; `cropInput` re-runs it when the crop changes.
+    function wireAutoBushels(inputs, from, to, cropOf, cropInput) {
+      const calc = () => {
+        const raw = inputs[from].value;
+        const lb = raw === "" || !Number.isFinite(Number(raw)) ? null : Number(raw);
+        const per = BU_WEIGHT[cropOf()];
+        return lb != null && lb > 0 && per ? String(Math.round((lb / per) * 100) / 100) : null;
+      };
+      let auto = null;
+      const start = calc(), now = inputs[to].value;
+      if (start != null && now !== "" && Math.abs(Number(now) - Number(start)) < 0.011) auto = now;
+      // a record that has the weight but no bushels yet opens with the bushels worked out (it is only saved if you press Save)
+      if (start != null && now === "") { inputs[to].value = start; auto = start; }
+      const fill = () => {
+        const v = calc();
+        if (v == null) return;
+        if (inputs[to].value !== "" && inputs[to].value !== auto) return;
+        inputs[to].value = v; auto = v;
+        inputs[to].dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      inputs[from].addEventListener("input", fill);
+      if (cropInput) { cropInput.addEventListener("change", fill); cropInput.addEventListener("input", fill); }
+    }
+
     function openEditor({ title, sections, onSaved, afterSave }) {
       const m = openModal(title);
       const state = sections.map((sec) => {
@@ -3038,6 +3127,7 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
         wrap.appendChild(grid);
         m.box.appendChild(wrap);
         const sx = { sec, inputs };
+        if (sec.autoBushels) { const ab = sec.autoBushels; wireAutoBushels(inputs, ab.from, ab.to, () => ab.crop(inputs), ab.cropKey ? inputs[ab.cropKey] : null); }
         const refreshHints = () => Object.values(hints).forEach(({ el, def }) => { el.textContent = def.hint(collectSection(sx).values); });
         if (Object.keys(hints).length) { Object.values(inputs).forEach((i) => i.addEventListener("input", refreshHints)); refreshHints(); }
         return sx;
@@ -3203,7 +3293,7 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
       // picking a field fills in its crop (if none chosen yet)
       inputs.field_id.addEventListener("change", () => {
         const f = fieldRows.find((x) => x.id === inputs.field_id.value);
-        if (f && f.crop && !inputs.crop.value && CROP_OPTS.some((o) => o.value === normCrop(f.crop))) inputs.crop.value = normCrop(f.crop);
+        if (f && f.crop && !inputs.crop.value && CROP_OPTS.some((o) => o.value === normCrop(f.crop))) { inputs.crop.value = normCrop(f.crop); calcBushels(); }
         refreshNote();
       });
       ["bin_id", "crop", "is_buffer"].forEach((k) => inputs[k].addEventListener("change", refreshNote));
@@ -4008,6 +4098,7 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
         const refreshHints = () => Object.values(tx.hints).forEach(({ el, def }) => { el.textContent = def.hint({ ...collectSection(tx).values, __crop: hx.inputs.crop.value }); });
         Object.values(tx.inputs).concat([hx.inputs.crop]).forEach((i) => i.addEventListener("input", refreshHints));
         refreshHints();
+        wireAutoBushels(tx.inputs, "net_lb", "net_bushels", () => hx.inputs.crop.value, hx.inputs.crop);
         // picking the bin or field fills in its status
         const syncStatus = () => {
           const isBin = hx.inputs.origin_type.value === "bin";
