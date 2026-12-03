@@ -241,7 +241,9 @@
             <th data-fsort="crop">Crop</th>
             <th data-fsort="status">Status</th>
             <th data-fsort="count">Loads</th>
-            <th data-fsort="totalBushels">Total Bushels</th>
+            <th data-fsort="totalBushels" title="Bushels hauled from this field into bins (field-to-bin loads)">Total Bushels</th>
+            <th data-fsort="directBushels" title="Bushels hauled straight from this field to a buyer, from the scale ticket's net bushels">Hauled Direct</th>
+            <th data-fsort="fieldTotal" title="Bins plus hauled direct">Field Total</th>
             <th data-fsort="totalLb">Total Weight</th>
             <th data-fsort="avgMoisture">Avg Moisture</th>
             <th data-fsort="avgTestWeight">Avg Test Wt</th>
@@ -851,7 +853,7 @@
       importTicketsBtnEl.style.display = mode === "loads" || mode === "hauls" ? "" : "none";
       haulsDiffWrapEl.style.display = mode === "hauls" ? "flex" : "none";
 
-      if (mode === "hauls" && !haulsLoaded) await fetchHauls();
+      if ((mode === "hauls" || mode === "field") && !haulsLoaded) await fetchHauls();
       if (mode === "harvest") { await ensureHarvestFields(); await ensureYield(); } // the crop of each field comes from the Yield data
       if (mode === "yield") await ensureYield();
       if (mode === "bins") await fetchBinsPage();
@@ -1112,8 +1114,26 @@
         }
       });
 
+      // Hauls that went straight from a field to a buyer never show up as loads — add their ticket bushels by field.
+      // (A haul with no ticket yet has nothing to count.) Same status filter and search as the load rows.
+      const statusFilterNow = statusFilterEl.value, searchNow = searchEl.value.trim().toLowerCase();
+      allHauls.forEach((h) => {
+        if (h.originType !== "field" || h.checkStatus === "none" || !h.fieldName) return;
+        if (statusFilterNow && h.originStatus !== statusFilterNow) return;
+        if (searchNow && ![h.driver, h.fieldName, h.crop, h.ticketNumber].some((v) => String(v || "").toLowerCase().includes(searchNow))) return;
+        if (!byField.has(h.fieldName)) {
+          byField.set(h.fieldName, { field: h.fieldName, crop: h.crop, status: h.originStatus, count: 0, totalBushels: 0, totalLb: 0, estLoads: 0, loads: [], moistureSum: 0, moistureCount: 0, testWeightSum: 0, testWeightCount: 0 });
+        }
+        const g = byField.get(h.fieldName);
+        g.directBushels = (g.directBushels || 0) + ((h._ticket && h._ticket.net_bushels) || 0);
+        g.directHauls = (g.directHauls || 0) + 1;
+      });
+
       let summary = Array.from(byField.values()).map((g) => ({
         ...g,
+        directBushels: g.directBushels || 0,
+        directHauls: g.directHauls || 0,
+        fieldTotal: g.totalBushels + (g.directBushels || 0),
         avgMoisture: g.moistureCount ? g.moistureSum / g.moistureCount : null,
         avgTestWeight: g.testWeightCount ? g.testWeightSum / g.testWeightCount : null,
       }));
@@ -1140,6 +1160,8 @@
           <td>${statusBadge}</td>
           <td>${g.count}</td>
           <td>${g.totalBushels.toLocaleString(undefined, { maximumFractionDigits: 0 })} bu</td>
+          <td>${g.directBushels ? `${g.directBushels.toLocaleString(undefined, { maximumFractionDigits: 0 })} bu <span class="meta" title="${g.directHauls} haul${g.directHauls === 1 ? "" : "s"} straight from the field, by ticket">(${g.directHauls})</span>` : "—"}</td>
+          <td><strong>${g.fieldTotal.toLocaleString(undefined, { maximumFractionDigits: 0 })} bu</strong></td>
           <td>${g.totalLb.toLocaleString(undefined, { maximumFractionDigits: 0 })} lb${g.estLoads ? ` <span title="${g.estLoads} load(s) had bushels but no weight, so their weight is bushels × the crop's lb/bu" style="color:var(--gold);">*</span>` : ""}</td>
           <td>${g.avgMoisture != null ? g.avgMoisture.toFixed(1) + "%" : "—"}</td>
           <td>${g.avgTestWeight != null ? g.avgTestWeight.toFixed(1) + " lb/bu" : "—"}</td>
@@ -1166,7 +1188,7 @@
       const tr = document.createElement("tr");
       tr.setAttribute("data-field-detail", g.field);
       const td = document.createElement("td");
-      td.colSpan = 8;
+      td.colSpan = 10;
       td.style.cssText = "padding:8px 12px 14px;background:rgba(255,255,255,.03);cursor:default;";
       const body = loads.map((r, i) => {
         const lb = fieldLoadLb(r);
@@ -1252,6 +1274,7 @@
           originType: s.origin_type,
           splitPartnerId: s.split_partner_id,
           splitPct: s.split_pct,
+          fieldName: s.origin_type === "field" ? (s.fields?.name || s.field_id || null) : null,
           destinationId: s.destination_id,
           destinationName: destination, // full buyer name — the suggested-correction source for a partially-cut-off AI buyer reading
           destinationLocation: s.destination_location || s.destinations?.location || null, // full location, not the abbreviated destLoc used for display
