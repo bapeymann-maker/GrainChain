@@ -242,7 +242,7 @@
             <th data-fsort="status">Status</th>
             <th data-fsort="count">Loads</th>
             <th data-fsort="totalBushels" title="Bushels hauled from this field into bins (field-to-bin loads)">Total Bushels</th>
-            <th data-fsort="directBushels" title="Bushels hauled straight from this field to a buyer, from the scale ticket's net bushels">Hauled Direct</th>
+            <th data-fsort="directBushels" title="Bushels and weight hauled straight from this field to a buyer, from the scale ticket's net bushels and net lb">Hauled Direct</th>
             <th data-fsort="fieldTotal" title="Bins plus hauled direct">Field Total</th>
             <th data-fsort="totalLb">Total Weight</th>
             <th data-fsort="avgMoisture">Avg Moisture</th>
@@ -1127,13 +1127,16 @@
         const g = byField.get(h.fieldName);
         g.directBushels = (g.directBushels || 0) + ((h._ticket && h._ticket.net_bushels) || 0);
         g.directHauls = (g.directHauls || 0) + 1;
+        g.directLb = (g.directLb || 0) + ((h._ticket && h._ticket.net_lb) || 0);
       });
 
       let summary = Array.from(byField.values()).map((g) => ({
         ...g,
         directBushels: g.directBushels || 0,
         directHauls: g.directHauls || 0,
+        directLb: g.directLb || 0,
         fieldTotal: g.totalBushels + (g.directBushels || 0),
+        fieldTotalLb: g.totalLb + (g.directLb || 0),
         avgMoisture: g.moistureCount ? g.moistureSum / g.moistureCount : null,
         avgTestWeight: g.testWeightCount ? g.testWeightSum / g.testWeightCount : null,
       }));
@@ -1160,8 +1163,8 @@
           <td>${statusBadge}</td>
           <td>${g.count}</td>
           <td>${g.totalBushels.toLocaleString(undefined, { maximumFractionDigits: 0 })} bu</td>
-          <td>${g.directBushels ? `${g.directBushels.toLocaleString(undefined, { maximumFractionDigits: 0 })} bu <span class="meta" title="${g.directHauls} haul${g.directHauls === 1 ? "" : "s"} straight from the field, by ticket">(${g.directHauls})</span>` : "—"}</td>
-          <td><strong>${g.fieldTotal.toLocaleString(undefined, { maximumFractionDigits: 0 })} bu</strong></td>
+          <td>${g.directBushels ? `${g.directBushels.toLocaleString(undefined, { maximumFractionDigits: 0 })} bu <span class="meta" title="${g.directHauls} haul${g.directHauls === 1 ? "" : "s"} straight from the field, by ticket">(${g.directHauls})</span><div class="meta">${g.directLb.toLocaleString(undefined, { maximumFractionDigits: 0 })} lb</div>` : "—"}</td>
+          <td><strong>${g.fieldTotal.toLocaleString(undefined, { maximumFractionDigits: 0 })} bu</strong><div class="meta">${g.fieldTotalLb.toLocaleString(undefined, { maximumFractionDigits: 0 })} lb</div></td>
           <td>${g.totalLb.toLocaleString(undefined, { maximumFractionDigits: 0 })} lb${g.estLoads ? ` <span title="${g.estLoads} load(s) had bushels but no weight, so their weight is bushels × the crop's lb/bu" style="color:var(--gold);">*</span>` : ""}</td>
           <td>${g.avgMoisture != null ? g.avgMoisture.toFixed(1) + "%" : "—"}</td>
           <td>${g.avgTestWeight != null ? g.avgTestWeight.toFixed(1) + " lb/bu" : "—"}</td>
