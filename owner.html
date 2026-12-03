@@ -277,6 +277,8 @@
             <label>Bushels<input id="cf-bushels" type="number" step="any" /></label>
             <label>Contract #<input id="cf-number" type="text" /></label>
             <label>Buyer<select id="cf-destination"></select></label>
+            <label id="cf-new-buyer-wrap" style="display:none;">New buyer name<input id="cf-new-buyer" type="text" placeholder="e.g. ADM" /></label>
+            <label id="cf-new-buyer-loc-wrap" style="display:none;">New buyer location (optional)<input id="cf-new-buyer-loc" type="text" placeholder="e.g. Mankato, MN" /></label>
             <label>Contract date<input id="cf-date" type="date" /></label>
             <label>Delivery period<input id="cf-period" type="text" placeholder="e.g. Oct 2026" /></label>
             <label>Futures price<input id="cf-futures" type="number" step="any" /></label>
@@ -1321,7 +1323,7 @@
         .join("");
       const cfSel = document.getElementById("cf-destination");
       const sfSel = document.getElementById("sf-destination");
-      if (cfSel) cfSel.innerHTML = opts;
+      if (cfSel) cfSel.innerHTML = opts + '<option value="__new">+ Type a new buyer…</option>';
       if (sfSel) sfSel.innerHTML = opts;
     }
 
@@ -1855,6 +1857,13 @@
       contractForm.style.display = contractForm.style.display === "none" ? "" : "none";
     });
     document.getElementById("cf-cancel").addEventListener("click", () => { contractForm.style.display = "none"; });
+    const cfDestSel = document.getElementById("cf-destination");
+    function syncNewBuyerFields() {
+      const on = cfDestSel.value === "__new";
+      document.getElementById("cf-new-buyer-wrap").style.display = on ? "" : "none";
+      document.getElementById("cf-new-buyer-loc-wrap").style.display = on ? "" : "none";
+    }
+    cfDestSel.addEventListener("change", syncNewBuyerFields);
     document.getElementById("cf-save").addEventListener("click", async () => {
       const val = (id) => document.getElementById(id).value;
       const numOrNull = (v) => (v === "" ? null : Number(v));
@@ -1872,9 +1881,28 @@
         notes: val("cf-notes") || null,
       };
       if (!payload.bushels || payload.bushels <= 0) { alert("Enter the contracted bushels."); return; }
+      if (val("cf-destination") === "__new") {
+        const newName = val("cf-new-buyer").trim();
+        const newLoc = val("cf-new-buyer-loc").trim();
+        if (!newName) { alert("Type the new buyer's name."); return; }
+        const existing = allDestinations.find((d) => d.name.trim().toLowerCase() === newName.toLowerCase() && (d.location || "").trim().toLowerCase() === newLoc.toLowerCase());
+        if (existing) {
+          payload.destination_id = existing.id;
+        } else {
+          const slug = (newName + " " + newLoc).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "buyer";
+          let id = slug, n = 2;
+          while (allDestinations.some((d) => d.id === id)) id = slug + "-" + n++;
+          const { error: dErr } = await supabase.from("destinations").insert({ id, name: newName, location: newLoc || null });
+          if (dErr) { alert("Could not add the buyer: " + dErr.message + "\n\nRun allow-owner-add-buyers.sql in Supabase first."); return; }
+          allDestinations = [];
+          await ensureDestinations();
+          payload.destination_id = id;
+        }
+      }
       const { error } = await supabase.from("contracts").insert(payload);
       if (error) { alert("Could not save: " + error.message); return; }
-      ["cf-bushels", "cf-number", "cf-date", "cf-period", "cf-futures", "cf-basis", "cf-cash", "cf-notes"].forEach((id) => (document.getElementById(id).value = ""));
+      ["cf-bushels", "cf-number", "cf-date", "cf-period", "cf-futures", "cf-basis", "cf-cash", "cf-notes", "cf-new-buyer", "cf-new-buyer-loc"].forEach((id) => (document.getElementById(id).value = ""));
+      syncNewBuyerFields();
       contractForm.style.display = "none";
       await fetchContracts();
       render();
