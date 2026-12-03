@@ -258,6 +258,7 @@
             <th data-hsort="destination">To</th>
             <th data-hsort="rig">Truck/Trailer</th>
             <th data-hsort="ticketNumber">Ticket #</th>
+            <th data-hsort="aiGrossAt" title="Date and time of the gross weight, as the AI read it off the scale ticket">Gross weighed (AI)</th>
             <th data-hsort="driverNet">Driver entry</th>
             <th data-hsort="aiNet">AI reading</th>
             <th data-hsort="checkStatus">Check</th>
@@ -1267,6 +1268,9 @@
           driverNet: ticket ? `${ticket.net_lb != null ? ticket.net_lb.toLocaleString() + " lb" : "—"} / ${ticket.net_bushels != null ? ticket.net_bushels.toLocaleString() + " bu" : "—"}` : "—",
           aiNet: read && !read.error ? `${read.net_lb != null ? read.net_lb.toLocaleString() + " lb" : "—"} / ${read.net_bu != null ? read.net_bu.toLocaleString() + " bu" : "—"}` : read?.error ? "Read failed" : "—",
           aiTicketNumber: read?.ticket_number || null,
+          // when the gross weight was taken, as the AI read it off the ticket (sortable ISO, plus the text as printed)
+          aiGrossAt: read && !read.error ? parseTicketDateTime(read.ticket_date, read.gross_time) : null,
+          aiGrossText: read && !read.error ? [read.ticket_date, read.gross_time].filter(Boolean).join(" ") : "",
           aiTicketComplete: read?.ticket_number_complete,
           checkStatus, checkLabel,
           arithmeticCheck: read?.arithmetic_check || null,
@@ -6648,6 +6652,7 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
           <td>${escapeHtml(r.destination)}</td>
           <td>${escapeHtml(r.rig)}${plateLine(r.truckPlate, r.trailerPlate, r.carrierName) ? `<div class="meta rig-plates" style="font-size:11px;">${escapeHtml(plateLine(r.truckPlate, r.trailerPlate, r.carrierName))}</div>` : ""}</td>
           <td>${escapeHtml(r.ticketNumber)}</td>
+          <td class="ai-val">${r.aiGrossAt ? escapeHtml(new Date(r.aiGrossAt).toLocaleString()) : r.aiGrossText ? escapeHtml(r.aiGrossText) : "—"}</td>
           <td class="driver-val">${escapeHtml(r.driverNet)}</td>
           <td class="ai-val">${aiNetCell}</td>
           <td>${checkBadge}</td>
@@ -6666,7 +6671,7 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
         if (expanded) {
           const detailTr = document.createElement("tr");
           const td = document.createElement("td");
-          td.colSpan = 10;
+          td.colSpan = 11;
           td.className = "haul-detail-cell";
           td.appendChild(buildDetailPanel(r));
           detailTr.appendChild(td);
@@ -6691,7 +6696,7 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
       const differingCount = rows.filter(haulDiffers).length;
       haulsTotalsEl.innerHTML = rows.length
         ? `<tr style="font-weight:600;border-top:2px solid var(--border);">
-            <td colspan="6">${rows.length} ticket${rows.length === 1 ? "" : "s"}${differingCount ? ` · <span style="color:var(--gold);">${differingCount} differ</span>` : ""}</td>
+            <td colspan="7">${rows.length} ticket${rows.length === 1 ? "" : "s"}${differingCount ? ` · <span style="color:var(--gold);">${differingCount} differ</span>` : ""}</td>
             <td class="driver-val">${driverBuTotal.toLocaleString()} bu</td>
             <td class="ai-val">${aiBuTotal.toLocaleString()} bu</td>
             <td colspan="2" id="hauls-total-diff" title="AI total minus driver total">${Math.abs(totalDiff) >= 0.005 ? `<span style="color:var(--gold);">Δ ${fmtBuDiff(totalDiff)}</span>` : "totals agree"}</td>
@@ -6703,12 +6708,13 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
       const rows = filteredHauls();
       const destinationFilter = destinationFilterEl.value;
       const csvEscape = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
-      const header = ["Departed", "Driver", "From", "To", "Truck/Trailer", "Ticket #", "Driver net lb", "Driver net bu", "AI net lb", "AI net bu", "Bu difference (AI − driver)", "Check status", "Truck plate", "Trailer plate", "Trucking company"];
+      const header = ["Departed", "Driver", "From", "To", "Truck/Trailer", "Ticket #", "Gross weighed (AI read)", "Driver net lb", "Driver net bu", "AI net lb", "AI net bu", "Bu difference (AI − driver)", "Check status", "Truck plate", "Trailer plate", "Trucking company"];
       const lines = [header.map(csvEscape).join(",")];
       rows.forEach((r) => {
         lines.push([
           r.departed_at ? new Date(r.departed_at).toLocaleString() : "",
           r.driver, r.origin, r.destination, r.rig, r.ticketNumber,
+          r.aiGrossAt ? new Date(r.aiGrossAt).toLocaleString() : r.aiGrossText || "",
           r._ticket?.net_lb ?? "", r._ticket?.net_bushels ?? "",
           r._read && !r._read.error ? r._read.net_lb ?? "" : "", r._read && !r._read.error ? r._read.net_bu ?? "" : "",
           haulDiffers(r) ? haulBuDiff(r) : 0,
