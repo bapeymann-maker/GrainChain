@@ -194,6 +194,7 @@
         <option value="">All destinations</option>
       </select>
       <button id="hauls-csv-btn" style="display:none;">Download CSV</button>
+      <button id="loads-csv-btn" style="display:none;" title="Download the field-to-bin loads shown below (after the search and status filter) as a CSV">Download CSV</button>
       <button id="loads-add-btn" title="Enter a field-to-bin load by hand — for a load that was hauled but never logged on the kiosk">+ Add load</button>
       <button id="import-tickets-btn" title="Import many own-scale tickets at once: choose several photos or PDFs (a PDF can hold many tickets), check the preview, then save">Import tickets</button>
       <button id="hauls-add-btn" style="display:none;" title="Type in a haul and its scale ticket by hand, with no photo">+ Add haul &amp; ticket</button>
@@ -412,6 +413,7 @@
     const statusFilterEl = document.getElementById("status-filter");
     const destinationFilterEl = document.getElementById("destination-filter");
     const haulsCsvBtnEl = document.getElementById("hauls-csv-btn");
+    const loadsCsvBtnEl = document.getElementById("loads-csv-btn");
     const haulsScanBtnEl = document.getElementById("hauls-scan-btn");
     const haulsAddBtnEl = document.getElementById("hauls-add-btn");
     const loadsAddBtnEl = document.getElementById("loads-add-btn");
@@ -854,6 +856,7 @@
       haulsScanBtnEl.style.display = mode === "hauls" ? "" : "none";
       haulsAddBtnEl.style.display = mode === "hauls" ? "" : "none";
       loadsAddBtnEl.style.display = mode === "loads" ? "" : "none";
+      loadsCsvBtnEl.style.display = mode === "loads" ? "" : "none";
       importTicketsBtnEl.style.display = mode === "loads" || mode === "hauls" ? "" : "none";
       haulsDiffWrapEl.style.display = mode === "hauls" ? "flex" : "none";
 
@@ -1035,6 +1038,32 @@
       }
     }
 
+    let shownLoads = []; // the field-to-bin rows on screen (after search / status filter and sort), for the CSV
+    function downloadLoadsCsv() {
+      const esc = (v) => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`;
+      const header = ["Date & time", "Entered", "Worker", "Field", "Crop", "Status", "Truck / trailer", "Bushels", "Weight lb", "Weight is estimated", "Moisture %", "Test weight", "Ticket #", "Bin"];
+      const lines = [header.map(esc).join(",")];
+      let bu = 0, lb = 0;
+      shownLoads.forEach((r) => {
+        const w = fieldLoadLb(r);
+        bu += Number(r.bushels_raw) || 0; lb += Number(w.lb) || 0;
+        lines.push([
+          r.logged_at ? new Date(r.logged_at).toLocaleString() : "",
+          r.by_hand ? (r.imported ? "Imported from ticket" : "Entered by hand") : "Kiosk",
+          r.worker, r.field, r.crop, r.status || "", r.truck,
+          r.bushels_raw ?? "", w.lb || "", w.est ? "yes" : "",
+          r.moisture_raw ?? "", r.test_weight_raw ?? "", r.ticket_no || "", r.bin,
+        ].map(esc).join(","));
+      });
+      lines.push(["Total", `${shownLoads.length} loads`, "", "", "", "", "", Math.round(bu * 100) / 100, Math.round(lb), "", "", "", "", ""].map(esc).join(","));
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
+      const flt = [statusFilterEl.value, searchEl.value.trim()].filter(Boolean).join("-").replace(/[^a-z0-9]+/gi, "-");
+      a.download = `grainchain-field-to-bin${flt ? "-" + flt : ""}-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(a); a.click(); a.remove();
+    }
+    loadsCsvBtnEl.addEventListener("click", downloadLoadsCsv);
+
     function renderLoadsTable(rows) {
       rows = [...rows].sort((a, b) => {
         const av = a[sortKey] ?? "";
@@ -1042,6 +1071,7 @@
         const cmp = av < bv ? -1 : av > bv ? 1 : 0;
         return sortDir === "asc" ? cmp : -cmp;
       });
+      shownLoads = rows;
 
       rowsEl.innerHTML = "";
       const affMatches = loadAffidavitMatches();
