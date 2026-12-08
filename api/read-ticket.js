@@ -17,6 +17,8 @@
 //                               baked into the trigger in
 //                               create-ticket-reader.sql
 
+const { applyOwnerSplitToHaul } = require("./_owner-splits");
+
 const MODEL = "claude-opus-4-8"; // opus-5-5/sonnet-5-5 don't support forced tool_choice (adaptive thinking is always on for them) — 4-8 does, and is still strong for reading a photo
 const STANDARD_LB_PER_BU = { corn: 56, soybeans: 60, oats: 32 };
 
@@ -258,7 +260,19 @@ async function processTicketPhoto(bucket, path) {
     throw err;
   }
 
-  return { ok: true, needs_review: record.needs_review };
+  // 5. If the AI found owner splits on the ticket (a share-crop partner and their percentage), put that
+  // split on the haul so contracts and settlements only count our part. Never blocks or fails the read.
+  let splitResult = null;
+  if (!record.error && Array.isArray(record.owner_splits) && record.owner_splits.length) {
+    try {
+      splitResult = await applyOwnerSplitToHaul({ supabaseUrl, serviceKey, shipmentClientId, ownerSplits: record.owner_splits });
+      console.log("owner split", shipmentClientId, JSON.stringify(splitResult));
+    } catch (err) {
+      console.error("owner split not applied", err);
+    }
+  }
+
+  return { ok: true, needs_review: record.needs_review, owner_split: splitResult };
 }
 
 module.exports = async function handler(req, res) {
