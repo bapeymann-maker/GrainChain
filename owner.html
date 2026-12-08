@@ -1799,7 +1799,8 @@
             <div style="font-weight:600;">${expanded ? "▾" : "▸"} ${escapeHtml(c.crop)} · ${escapeHtml(saleLabel)}${c.contract_number ? ` <span class="meta">#${escapeHtml(c.contract_number)}</span>` : ""}</div>
             <div class="meta">${escapeHtml(destName(c.destination_id))}${c.delivery_period ? " · " + escapeHtml(c.delivery_period) : ""}${c.cash_price != null ? " · $" + c.cash_price + "/bu" : ""}</div>
             <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
-            <div class="meta">${Number(c.delivered_bushels).toLocaleString()} / ${Number(c.bushels).toLocaleString()} bu (${pct}%) — ${c.ticket_count} load${c.ticket_count === 1 ? "" : "s"}${splitCount ? ` · ${splitCount} split` : ""}</div>
+            <div class="meta">${Number(c.delivered_bushels).toLocaleString(undefined, { maximumFractionDigits: 2 })} / ${Number(c.bushels).toLocaleString()} bu (${pct}%) — ${c.ticket_count} load${c.ticket_count === 1 ? "" : "s"}${splitCount ? ` · ${splitCount} split` : ""}</div>
+            ${Number(c.settled_bushels) > 0 ? `<div class="meta" data-role="settled-summary">${Number(c.settled_bushels).toLocaleString(undefined, { maximumFractionDigits: 2 })} bu settled${Number(c.settled_ticket_bushels) - Number(c.settled_bushels) > 0.005 ? ` (of ${Number(c.settled_ticket_bushels).toLocaleString(undefined, { maximumFractionDigits: 2 })} on tickets — ${(Number(c.settled_ticket_bushels) - Number(c.settled_bushels)).toLocaleString(undefined, { maximumFractionDigits: 2 })} bu docked)` : ""}${Number(c.unsettled_bushels) > 0.005 ? ` · ${Number(c.unsettled_bushels).toLocaleString(undefined, { maximumFractionDigits: 2 })} bu not settled yet (counted at ticket bushels)` : ""}</div>` : ""}
           </div>
         `;
         head.addEventListener("click", () => {
@@ -1954,7 +1955,7 @@
       (stRes.data || []).forEach((row) => {
         if (!byS.has(row.settlement_id)) byS.set(row.settlement_id, []);
         // bushels / contractId: set when this is a PART of a load (null = the whole load, as every older row is)
-        byS.get(row.settlement_id).push({ id: row.id, shipmentClientId: row.shipment_client_id, elevatorPaidShareOnly: row.elevator_paid_share_only, bushels: row.bushels ?? null, contractId: row.contract_id ?? null });
+        byS.get(row.settlement_id).push({ id: row.id, shipmentClientId: row.shipment_client_id, elevatorPaidShareOnly: row.elevator_paid_share_only, bushels: row.bushels ?? null, contractId: row.contract_id ?? null, settledBushels: row.settled_bushels ?? null });
       });
       allSettlements = (sRes.data || []).map((s) => ({ ...s, assignments: byS.get(s.id) || [] }));
       settlementsLoaded = true;
@@ -1964,16 +1965,96 @@
     // Put a load — or one PART of it — on a settlement. A part names how many
     // bushels and which contract they were allocated to; a whole load names neither
     // (and so doesn't depend on the columns for them existing).
+    // What the settlement document says the buyer settled on for this load — the AI's per-ticket reading, matched by
+    // ticket number. The document may print the whole load even when only our share is ours (share crop); when the
+    // printed amount is clearly more than our share, scale it down to our share. Always just a suggestion.
+    function settledSuggestion(s, haul, part = false) {
+      const details = Array.isArray(s && s.extracted_ticket_details) ? s.extracted_ticket_details : [];
+      if (!haul || details.length === 0) return null;
+      const nums = new Set([haul.ticketNumber, haul.aiTicketNumber].map((x) => normalizeTicketNumber(String(x ?? ""))).filter(Boolean));
+      const hit = details.find((d) => d && d.net_bu != null && nums.has(normalizeTicketNumber(String(d.ticket_number ?? ""))));
+      if (!hit) return null;
+      let bu = Number(hit.net_bu);
+      const pct = haul.splitPartnerId != null ? Number(haul.splitPct) : NaN;
+      if (!part && pct > 0 && pct < 100 && bu > ourBushels(haul) * 1.1) bu = (bu * (100 - pct)) / 100;
+      return Math.round(bu * 100) / 100;
+    }
     async function assignToSettlement(haulId, settlementId, unit = null) {
       const payload = { settlement_id: settlementId, shipment_client_id: haulId };
       if (unit && unit.kind === "part") {
         payload.bushels = Math.round(unit.bushels * 100) / 100;
         if (unit.contractId != null) payload.contract_id = unit.contractId;
       }
-      const { error } = await supabase.from("settlement_tickets").insert(payload);
+      const suggested = settledSuggestion(allSettlements.find((x) => x.id === settlementId), allHauls.find((h) => h.haulId === haulId), !!(unit && unit.kind === "part"));
+      if (suggested != null) payload.settled_bushels = suggested;
+      let { error } = await supabase.from("settlement_tickets").insert(payload);
+      if (error && "settled_bushels" in payload && /settled_bushels/i.test(error.message)) { // add-settled-bushels.sql not run yet
+        delete payload.settled_bushels;
+        ({ error } = await supabase.from("settlement_tickets").insert(payload));
+      }
       if (error) { alert("Could not assign: " + error.message); return; }
       await fetchSettlements();
       render();
+    }
+    async function setSettledBushels(settlementTicketId, value) {
+      const { error } = await supabase.from("settlement_tickets").update({ settled_bushels: value }).eq("id", settlementTicketId);
+      if (error) { alert("Could not save: " + error.message + (/settled_bushels/i.test(error.message) ? "\n\nRun add-settled-bushels.sql in Supabase first." : "")); return; }
+      await fetchSettlements();
+      await fetchContracts(); // the contract's delivered bushels follow the settled bushels
+      render();
+    }
+    // Fill every load on this settlement that has no settled bushels yet from the document's per-ticket reading.
+    async function fillSettledFromDocument(s) {
+      let n = 0;
+      for (const a of s.assignments) {
+        if (a.settledBushels != null) continue;
+        const bu = settledSuggestion(s, allHauls.find((x) => x.haulId === a.shipmentClientId), a.bushels != null);
+        if (bu == null) continue;
+        const { error } = await supabase.from("settlement_tickets").update({ settled_bushels: bu }).eq("id", a.id);
+        if (error) { alert("Could not save: " + error.message + (/settled_bushels/i.test(error.message) ? "\n\nRun add-settled-bushels.sql in Supabase first." : "")); break; }
+        n++;
+      }
+      if (n === 0) alert("Nothing to fill — every load either has settled bushels already, or the document has no bushels for its ticket.");
+      await fetchSettlements();
+      await fetchContracts();
+      render();
+    }
+    // The "settled bu" box under a load on a settlement: what the buyer settled on, against the ticket's bushels.
+    function buildSettledBlock(s, a, h) {
+      const wrap = document.createElement("div");
+      wrap.setAttribute("data-role", "settled-block");
+      wrap.style.cssText = "margin:-4px 0 8px;padding:6px 10px;border-left:2px solid var(--border);font-size:12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;";
+      const ticketBu = assignmentBushels(a, h);
+      const lbl = document.createElement("span");
+      lbl.className = "meta";
+      lbl.textContent = "Settled bu";
+      const inp = document.createElement("input");
+      inp.type = "number"; inp.step = "any"; inp.min = "0";
+      inp.setAttribute("aria-label", "Settled bushels");
+      inp.style.cssText = "width:110px;font-size:13px;padding:4px 6px;border-radius:6px;border:1px solid var(--border);background:var(--panel);color:var(--text);";
+      inp.value = a.settledBushels != null ? String(a.settledBushels) : "";
+      const sug = a.settledBushels == null ? settledSuggestion(s, h, a.bushels != null) : null;
+      if (sug != null) inp.placeholder = String(sug);
+      const save = document.createElement("button");
+      save.className = "small-btn";
+      save.textContent = sug != null && inp.value === "" ? "Use " + sug.toLocaleString() : "Save";
+      save.addEventListener("click", () => {
+        const raw = inp.value.trim() !== "" ? inp.value : sug != null ? String(sug) : "";
+        const v = raw === "" ? null : Number(raw);
+        if (v != null && !(v >= 0)) { alert("Enter the settled bushels."); return; }
+        setSettledBushels(a.id, v);
+      });
+      const note = document.createElement("span");
+      note.className = "meta";
+      if (a.settledBushels != null) {
+        const dock = Math.round((ticketBu - a.settledBushels) * 100) / 100;
+        note.textContent = `of ${fmtBuExact(ticketBu)} on the ticket · ` + (Math.abs(dock) < 0.005 ? "no dockage" : dock > 0 ? `${fmtBuExact(dock)} docked` : `${fmtBuExact(-dock)} more than the ticket`);
+        if (dock > 0) note.style.color = "var(--gold)";
+      } else {
+        note.textContent = `ticket ${fmtBuExact(ticketBu)} — not settled yet, so the contract still counts the ticket`;
+      }
+      wrap.append(lbl, inp, save, note);
+      return wrap;
     }
     async function unassignFromSettlement(settlementTicketId) {
       const { error } = await supabase.from("settlement_tickets").delete().eq("id", settlementTicketId);
@@ -2026,7 +2107,7 @@
         info.style.flex = "1";
         info.innerHTML = `
           <div style="font-weight:600;">${expanded ? "▾" : "▸"} ${escapeHtml(destName(s.destination_id))} <span class="badge ${s.paid ? "badge-paid" : "badge-unpaid"}">${s.paid ? "Paid" : "Unpaid"}</span></div>
-          <div class="meta">${s.settlement_date ? new Date(s.settlement_date).toLocaleDateString() : "No date"}${s.total_amount != null ? " · $" + Number(s.total_amount).toLocaleString() : ""} · ${s.assignments.length} load${s.assignments.length === 1 ? "" : "s"}${totalBushels ? " · " + totalBushels.toLocaleString() + " bu" : ""}${splitCount ? ` · ${splitCount} split across contracts` : ""}</div>
+          <div class="meta">${s.settlement_date ? new Date(s.settlement_date).toLocaleDateString() : "No date"}${s.total_amount != null ? " · $" + Number(s.total_amount).toLocaleString() : ""} · ${s.assignments.length} load${s.assignments.length === 1 ? "" : "s"}${s.assignments.some((a) => a.settledBushels != null) ? ` · settled ${s.assignments.reduce((t, a) => t + (a.settledBushels || 0), 0).toLocaleString(undefined, { maximumFractionDigits: 2 })} bu` : ""}${totalBushels ? " · " + totalBushels.toLocaleString() + " bu" : ""}${splitCount ? ` · ${splitCount} split across contracts` : ""}</div>
         `;
         head.appendChild(info);
         if (s.document_path) {
@@ -2089,6 +2170,15 @@
           assignedLabel.style.cssText = "font-size:12px;color:var(--text-muted);margin-bottom:6px;";
           assignedLabel.textContent = `Loads on this settlement (${s.assignments.length})`;
           detail.appendChild(assignedLabel);
+          if (s.assignments.some((a) => a.settledBushels == null && settledSuggestion(s, allHauls.find((x) => x.haulId === a.shipmentClientId), a.bushels != null) != null)) {
+            const fillBtn = document.createElement("button");
+            fillBtn.className = "small-btn gold";
+            fillBtn.setAttribute("data-role", "fill-settled");
+            fillBtn.style.cssText = "margin-bottom:8px;";
+            fillBtn.textContent = "Fill settled bushels from the document";
+            fillBtn.addEventListener("click", () => fillSettledFromDocument(s));
+            detail.appendChild(fillBtn);
+          }
           if (s.assignments.length === 0) {
             const none = document.createElement("div");
             none.className = "meta";
@@ -2109,6 +2199,7 @@
               // rather than getting squeezed in as a third flex column.
               const container = document.createElement("div");
               container.appendChild(row);
+              container.appendChild(buildSettledBlock(s, a, h));
               // A load from a share-crop bin needs a decision: did the
               // elevator's payment already exclude the partner's cut, or
               // did we get paid for the whole thing (meaning we owe them)?
