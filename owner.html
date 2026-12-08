@@ -196,6 +196,7 @@
       <button id="hauls-csv-btn" style="display:none;">Download CSV</button>
       <button id="loads-add-btn" title="Enter a field-to-bin load by hand — for a load that was hauled but never logged on the kiosk">+ Add load</button>
       <button id="import-tickets-btn" title="Import many own-scale tickets at once: choose several photos or PDFs (a PDF can hold many tickets), check the preview, then save">Import tickets</button>
+      <button id="hauls-add-btn" style="display:none;" title="Type in a haul and its scale ticket by hand, with no photo">+ Add haul &amp; ticket</button>
       <button id="hauls-scan-btn" style="display:none;" title="Enter a haul and its scale ticket by taking or choosing a photo of the ticket">Scan a ticket</button>
       <label id="hauls-diff-wrap" style="display:none;align-items:center;gap:6px;font-size:13px;cursor:pointer;" title="Only the tickets where the driver's bushels and the AI's reading aren't the same — the ones that make the two totals disagree"><input type="checkbox" id="hauls-diff-only" /> Differences only</label>
       <button id="view-dashboard-btn" class="view-btn">Dashboard</button>
@@ -412,6 +413,7 @@
     const destinationFilterEl = document.getElementById("destination-filter");
     const haulsCsvBtnEl = document.getElementById("hauls-csv-btn");
     const haulsScanBtnEl = document.getElementById("hauls-scan-btn");
+    const haulsAddBtnEl = document.getElementById("hauls-add-btn");
     const loadsAddBtnEl = document.getElementById("loads-add-btn");
     const importTicketsBtnEl = document.getElementById("import-tickets-btn");
     const haulsDiffWrapEl = document.getElementById("hauls-diff-wrap");
@@ -850,6 +852,7 @@
       destinationFilterEl.style.display = mode === "hauls" ? "" : "none";
       haulsCsvBtnEl.style.display = mode === "hauls" ? "" : "none";
       haulsScanBtnEl.style.display = mode === "hauls" ? "" : "none";
+      haulsAddBtnEl.style.display = mode === "hauls" ? "" : "none";
       loadsAddBtnEl.style.display = mode === "loads" ? "" : "none";
       importTicketsBtnEl.style.display = mode === "loads" || mode === "hauls" ? "" : "none";
       haulsDiffWrapEl.style.display = mode === "hauls" ? "flex" : "none";
@@ -1254,6 +1257,7 @@
 
         let checkStatus = "none", checkLabel = "No ticket yet";
         if (ticket && !read && String(ticket.photo_path || "").startsWith("bulk/")) { checkStatus = "reviewed"; checkLabel = "Imported (checked at import)"; }
+        else if (ticket && !read && !ticket.photo_path) { checkStatus = "reviewed"; checkLabel = "Entered by hand (no photo)"; }
         else if (ticket && !read) { checkStatus = "review"; checkLabel = "Waiting on AI read"; }
         else if (ticket && read?.error) { checkStatus = "review"; checkLabel = "AI read failed"; }
         else if (ticket && read) {
@@ -4014,10 +4018,12 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
       return result;
     }
 
-    async function openScanEntry() {
+    // manual = true: "+ Add haul & ticket" — type the haul and ticket in with no photo (the form is the same one).
+    async function openScanEntry(manual = false) {
       if (!(await ensureEditSession())) return;
       await ensureDestinations();
-      const m = openModal("Enter a haul from a ticket photo or PDF");
+      await ensurePartners();
+      const m = openModal(manual === true ? "Add a haul and its ticket" : "Enter a haul from a ticket photo or PDF");
       const stage = mk("div", { "data-role": "scan-stage" });
       m.box.appendChild(stage);
       let closed = false;
@@ -4115,10 +4121,11 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
         const [w, f, b] = await Promise.all([
           supabase.from("workers").select("id,name").order("name"),
           supabase.from("fields").select("id,name,status").order("name"),
-          supabase.from("bins").select("id,name,status").order("name"),
+          supabase.from("bins").select("id,name,status,split_partner_id,split_pct").order("name"),
         ]);
         if (closed) return;
         const workers = w.data || [], fields = f.data || [], bins = b.data || [];
+        const byHand = !!photo.manual;
         const asOpts = (rows) => rows.map((x) => opt(x.id, x.name));
         const ok = read && !read.error;
         const g = (k) => (ok ? read[k] : null);
@@ -4127,7 +4134,7 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
         const ticketNoUsable = ok && g("ticket_number") && g("ticket_number_complete") !== false;
         const netLb = numOrNull(g("net_lb"));
         const draftHaul = {
-          departed_at: parseTicketDateTime(g("ticket_date"), g("gross_time")),
+          departed_at: byHand ? new Date().toISOString() : parseTicketDateTime(g("ticket_date"), g("gross_time")),
           worker_id: (workers.find((x) => x.id === "external-driver") || {}).id || null,
           truck: "External", trailer: "External",
           origin_type: "bin", bin_id: null, field_id: null,
@@ -4162,9 +4169,13 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
             selectDef("destination_id", "Buyer", destinationOpts(), { allowEmpty: true }),
             { key: "destination_name", label: "Buyer name (if not in the list)", type: "text" },
             { key: "destination_location", label: "Buyer location (if not in the list)", type: "text" },
+            selectDef("split_partner_id", "Share-crop partner", allPartners.map((x) => opt(x.id, x.name)), { allowEmpty: true, valueType: "number" }),
+            { key: "split_pct", label: "Partner's share %", type: "number", min: 0, max: 100 },
           ],
           validate: (v) => {
             const errs = [];
+            if ((v.split_partner_id != null) !== (v.split_pct != null)) errs.push("For a share-crop load, give both the partner and the partner's share % (or clear both).");
+            if (v.split_pct != null && !(v.split_pct > 0 && v.split_pct < 100)) errs.push("The partner's share has to be between 0 and 100 %.");
             if (v.origin_type === "bin" && !v.bin_id) errs.push("Pick the bin it was hauled from.");
             if (v.origin_type === "bin" && v.field_id) errs.push("A haul from a bin can't also have a field — clear the field.");
             if (v.origin_type === "field" && !v.field_id) errs.push("Pick the field it was hauled from.");
@@ -4195,7 +4206,9 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
         // what the AI said, next to the photo
         const top = mk("div", { style: "display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start;margin-bottom:10px;" });
         const what = photo.isPdf ? "PDF" : "photo";
-        if (photo.isPdf) {
+        if (byHand) {
+          // nothing to show: no photo
+        } else if (photo.isPdf) {
           // a PDF can't be shown as a picture here; a tile opens it in its own tab
           const tile = mk("button", { className: "small-btn", "data-role": "scan-pdf", type: "button", style: "min-width:180px;max-width:220px;padding:14px 12px;text-align:left;display:flex;flex-direction:column;gap:4px;line-height:1.3;" });
           tile.appendChild(mk("strong", { text: "PDF ticket" }));
@@ -4220,9 +4233,9 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
             notes.appendChild(mk("div", { className: "modal-note", style: "margin:0;", text: "Hard to read — " + (typeof i === "string" ? i : `${i.field}: ${i.note}`) })));
           if (!draftHaul.departed_at && g("ticket_date")) notes.appendChild(mk("div", { className: "modal-note", style: "margin:0;", text: `Couldn't turn "${g("ticket_date")} ${g("gross_time") || ""}" into a date and time — set it yourself.` }));
         } else if (!note && !(read && read.error)) {
-          notes.appendChild(mk("div", { text: `Typing it in by hand. The ${what} is saved with the ticket.` }));
+          notes.appendChild(mk("div", { text: byHand ? "Typing it in by hand — there is no photo for this ticket." : `Typing it in by hand. The ${what} is saved with the ticket.` }));
         }
-        notes.appendChild(mk("div", { className: "meta", text: `Check every number against the ${what} before saving.` }));
+        notes.appendChild(mk("div", { className: "meta", text: byHand ? "Check every number against the paper ticket before saving." : `Check every number against the ${what} before saving.` }));
         top.appendChild(notes);
         stage.appendChild(top);
 
@@ -4259,6 +4272,14 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
           if (row && row.status) hx.inputs.origin_status.value = row.status;
         };
         ["origin_type", "bin_id", "field_id"].forEach((k) => hx.inputs[k].addEventListener("change", syncStatus));
+        // a bin that is set up as share crop fills in its partner and share (still changeable)
+        hx.inputs.bin_id.addEventListener("change", () => {
+          const row = bins.find((x) => x.id === hx.inputs.bin_id.value);
+          if (row && row.split_partner_id != null && row.split_pct != null && hx.inputs.split_partner_id.value === "") {
+            hx.inputs.split_partner_id.value = String(row.split_partner_id);
+            hx.inputs.split_pct.value = String(row.split_pct);
+          }
+        });
 
         const msg = mk("div", { "data-role": "scan-message" });
         stage.appendChild(msg);
@@ -4285,13 +4306,14 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
             destination_id: hv.destination_id,
             destination_name: hv.destination_id ? null : hv.destination_name,
             destination_location: hv.destination_id ? null : hv.destination_location,
-            est_bushels: tv.net_bushels, est_weight_lb: tv.net_lb, device_id: `owner-scan:${email}`,
+            est_bushels: tv.net_bushels, est_weight_lb: tv.net_lb, device_id: `${byHand ? "owner-entry" : "owner-scan"}:${email}`,
           };
+          if (hv.split_partner_id != null && hv.split_pct != null) { shipment.split_partner_id = hv.split_partner_id; shipment.split_pct = hv.split_pct; }
           ["truck_plate", "trailer_plate", "carrier_name"].forEach((k) => { if (hv[k]) shipment[k] = hv[k]; });
           const ticket = {
             client_id: photo.ticketId, shipment_client_id: photo.shipId, created_at: new Date().toISOString(), worker_id: hv.worker_id,
             ticket_number: tv.ticket_number, gross_lb: tv.gross_lb, tare_lb: tv.tare_lb, net_lb: tv.net_lb, net_bushels: tv.net_bushels,
-            moisture_pct: tv.moisture_pct, test_weight: tv.test_weight, photo_path: photo.path, notes: tv.notes, device_id: `owner-scan:${email}`,
+            moisture_pct: tv.moisture_pct, test_weight: tv.test_weight, photo_path: byHand ? null : photo.path, notes: tv.notes, device_id: `${byHand ? "owner-entry" : "owner-scan"}:${email}`,
           };
           const { error } = await supabase.rpc("owner_create_haul", { p_shipment: shipment, p_ticket: ticket });
           if (error) {
@@ -4309,10 +4331,12 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
         buttons(button("Cancel", "scan-cancel", "", close), save);
       }
 
-      stepPick();
+      if (manual === true) stepForm({ shipId: crypto.randomUUID(), ticketId: crypto.randomUUID(), path: null, isPdf: false, manual: true }, null, null);
+      else stepPick();
       return m;
     }
-    haulsScanBtnEl.addEventListener("click", openScanEntry);
+    haulsScanBtnEl.addEventListener("click", () => openScanEntry());
+    haulsAddBtnEl.addEventListener("click", () => openScanEntry(true));
 
     // =====================================================================
     // Import tickets (bulk). Own-scale tickets as many photos and/or PDFs
