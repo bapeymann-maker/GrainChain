@@ -18,6 +18,9 @@ import {
   markSynced,
   getPendingShipments,
   markShipmentSynced,
+  getPendingTransfers,
+  markTransferSynced,
+  markTransferPhotoUploaded,
   getPendingTickets,
   markTicketSynced,
   markTicketPhotoUploaded,
@@ -47,6 +50,8 @@ const ALL_REFERENCE_TABLES = [
   // Per trailer: its newest clean-truck affidavit (to pre-fill the next one)
   // and the newest thing recorded as hauled in it — see add-truck-affidavits.sql
   { key: "trailer_context", endpoint: "trailer_context" },
+  // Our trucks' and trailers' license plates, kept on the owner page's Rigs tab
+  { key: "rig_plates", endpoint: "rig_plates" },
 ];
 // Each page says which of these it needs via initSync({ reference: [...] });
 // the kiosk (index.html) passes nothing and gets the original three.
@@ -121,6 +126,51 @@ async function pushPendingLoads() {
       // Leave it queued — it'll retry next cycle. One failed record
       // should never block the rest of the queue from syncing.
       console.error("Sync failed for load", load.localId, err);
+      failed += 1;
+    }
+  }
+  return { pushed, failed };
+}
+
+async function pushPendingTransfers() {
+  let pushed = 0;
+  let failed = 0;
+  for (const t of await getPendingTransfers()) {
+    // the ticket photo goes first, so a row never points at a photo that isn't there yet
+    if (t.photo && !t.photoUploaded) {
+      try {
+        await uploadPhoto(t.photoPath, t.photo);
+        await markTransferPhotoUploaded(t.localId);
+      } catch (err) {
+        console.error("Photo upload failed for transfer", t.localId, err);
+        failed += 1;
+        continue;
+      }
+    }
+    if (t.synced) continue;
+    try {
+      await insertRow("kiosk_transfers", {
+        client_id: t.clientId,
+        transferred_at: t.transferredAt,
+        from_bin_id: t.fromBinId,
+        to_bin_id: t.toBinId,
+        crop: t.crop,
+        bushels: t.bushels,
+        weight_lb: t.weightLb ?? null,
+        ticket_number: t.ticketNumber ?? null,
+        gross_lb: t.grossLb ?? null,
+        tare_lb: t.tareLb ?? null,
+        moisture_pct: t.moisturePct ?? null,
+        test_weight: t.testWeight ?? null,
+        photo_path: t.photoPath ?? null,
+        notes: t.notes ?? null,
+        worker_id: t.workerId ?? null,
+        device_id: config.deviceId,
+      });
+      await markTransferSynced(t.localId);
+      pushed += 1;
+    } catch (err) {
+      console.error("Sync failed for transfer", t.localId, err);
       failed += 1;
     }
   }
@@ -269,7 +319,7 @@ async function pushPendingDryerRuns() {
 // record_hash is deliberately absent: the database computes it itself, and
 // ignores anything sent for it.
 function toAffidavitRow(a) {
-  return {
+  const row = {
     client_id: a.clientId,
     signed_at: a.signedAt,
     worker_id: a.workerId,
@@ -289,6 +339,12 @@ function toAffidavitRow(a) {
     signature_sha256: a.signatureSha256,
     supersedes: a.supersedes ?? null,
   };
+  // Only when there are any: the database refuses an empty string for these,
+  // and an affidavit with none shouldn't depend on the columns existing.
+  if (a.truckPlate) row.truck_plate = a.truckPlate;
+  if (a.trailerPlate) row.trailer_plate = a.trailerPlate;
+  if (a.carrierName) row.carrier_name = a.carrierName;
+  return row;
 }
 
 // Maps the kiosk's in-app load shape to the Supabase table's columns.
@@ -336,6 +392,10 @@ function toShipmentRow(s) {
   // Which truck affidavit (signed beforehand) this haul used. Only sent when
   // there is one, so an ordinary haul never depends on the column existing.
   if (s.affidavitClientId) row.affidavit_client_id = s.affidavitClientId;
+  // License plates and the trucking company — likewise only when there are any
+  if (s.truckPlate) row.truck_plate = s.truckPlate;
+  if (s.trailerPlate) row.trailer_plate = s.trailerPlate;
+  if (s.carrierName) row.carrier_name = s.carrierName;
   return row;
 }
 
@@ -495,6 +555,7 @@ export async function runSyncCycle() {
     const parts = [
       await pushPendingLoads(),
       await pushPendingShipments(),
+      await pushPendingTransfers(),
       await pushPendingTickets(),
       await pushPendingAffidavits(),
       await pushPendingDryerReadings(),

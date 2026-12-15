@@ -16,7 +16,8 @@
 // Each queue record has synced: false until sync.js confirms it landed.
 
 const DB_NAME = "ufer_kiosk";
-const DB_VERSION = 5; // v5 adds the affidavits store (clean-truck affidavits
+const DB_VERSION = 6; // v6 adds the transfers store (bin-to-bin transfers entered by drivers).
+// v5 adds the affidavits store (clean-truck affidavits
 // signed on a driver's phone; queued here like tickets, uploaded when online).
 // v4 adds dryer_readings, dryer_runs, and
 // active_dryer_runs — the dryer operator flow. A run only ever becomes a
@@ -65,6 +66,9 @@ function openDB() {
       }
       if (!db.objectStoreNames.contains("active_dryer_runs")) {
         db.createObjectStore("active_dryer_runs", { keyPath: "dryerName" });
+      }
+      if (!db.objectStoreNames.contains("transfers")) {
+        db.createObjectStore("transfers", { keyPath: "localId", autoIncrement: true });
       }
       if (!db.objectStoreNames.contains("affidavits")) {
         db.createObjectStore("affidavits", { keyPath: "localId", autoIncrement: true });
@@ -179,6 +183,33 @@ export async function getPendingShipments() {
 
 export async function markShipmentSynced(localId) {
   return patchRecord("shipments", localId, { synced: true, syncedAt: new Date().toISOString() });
+}
+
+// --- Bin-to-bin transfers (entered by a driver; see add-kiosk-transfers.sql) ---
+
+export async function queueTransfer(transfer) {
+  const clientId = transfer.clientId || crypto.randomUUID();
+  return addRecord("transfers", {
+    ...transfer,
+    synced: false,
+    transferredAt: new Date().toISOString(),
+    clientId,
+    // a ticket photo waits here as a Blob until it has uploaded (same idea as scale tickets)
+    photoPath: transfer.photo ? `transfers/${clientId}.jpg` : null,
+    photoUploaded: false,
+  });
+}
+export async function getAllTransfers() {
+  return allRecords("transfers");
+}
+export async function getPendingTransfers() {
+  return (await allRecords("transfers")).filter((r) => !r.synced || (r.photo && !r.photoUploaded));
+}
+export async function markTransferSynced(localId) {
+  return patchRecord("transfers", localId, { synced: true, syncedAt: new Date().toISOString() });
+}
+export async function markTransferPhotoUploaded(localId) {
+  return patchRecord("transfers", localId, { photoUploaded: true, photo: null });
 }
 
 // --- Scale tickets (append-only; a correction is just a newer row) ---
@@ -378,15 +409,16 @@ export async function clearActiveDryerRun(dryerName) {
 
 // Everything still waiting to reach Supabase — drives the "N queued" badge.
 export async function pendingCount() {
-  const [loads, ships, tickets, readings, runs, affidavits] = await Promise.all([
+  const [loads, ships, tickets, readings, runs, affidavits, transfers] = await Promise.all([
     getPendingLoads(),
     getPendingShipments(),
     getPendingTickets(),
     getPendingDryerReadings(),
     getPendingDryerRuns(),
     getPendingAffidavits(),
+    getPendingTransfers(),
   ]);
-  return loads.length + ships.length + tickets.length + readings.length + runs.length + affidavits.length;
+  return loads.length + ships.length + tickets.length + readings.length + runs.length + affidavits.length + transfers.length;
 }
 
 // --- Reference data cache (fields, bins, workers, destinations, ...) ---

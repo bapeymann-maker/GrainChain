@@ -32,7 +32,7 @@ export const BODY = "font-family:Inter,-apple-system,'Segoe UI',sans-serif;";
 // anyone can see what a phone is actually running (a Home Screen app on iPhone
 // can hold on to an old copy). Keep it equal to the number in sw.js's
 // CACHE_NAME — bump both together; the test suite checks they match.
-export const APP_VERSION = "32";
+export const APP_VERSION = "36";
 
 // Hauls by outside drivers use their own truck and trailer, which have no
 // number of ours. They're stored as the literal text "External" in the same
@@ -40,6 +40,26 @@ export const APP_VERSION = "32";
 export const EXTERNAL = "External";
 export const truckLabel = (t) => (t === EXTERNAL ? "External truck" : `Truck ${t}`);
 export const trailerLabel = (t) => (t === EXTERNAL ? "External trailer" : t);
+// A plate is typed by hand, so it's tidied the same way everywhere it's entered:
+// spaces trimmed and squeezed, upper-cased, and limited to what a plate can be.
+// Blank is fine (the plate is optional) and comes back as null — never "" — so
+// nothing downstream stores an empty string.
+export function normalizePlate(raw) {
+  const v = String(raw ?? "").trim().replace(/\s+/g, " ").toUpperCase();
+  if (v === "") return { ok: true, value: null };
+  if (!/^[A-Z0-9][A-Z0-9 \-]{0,19}$/.test(v)) {
+    return { ok: false, value: null, error: "Check the plate — letters, numbers, spaces and dashes only, up to 20." };
+  }
+  return { ok: true, value: v };
+}
+// A trucking company's name: kept as typed (just tidied), up to 80 characters.
+export function normalizeCarrier(raw) {
+  const v = String(raw ?? "").trim().replace(/\s+/g, " ");
+  if (v === "") return { ok: true, value: null };
+  if (v.length > 80) return { ok: false, value: null, error: "That company name is too long — 80 characters at most." };
+  return { ok: true, value: v };
+}
+
 export const rigText = (truck, trailer) => (truck ? `${truckLabel(truck)} · ${trailerLabel(trailer)}` : trailerLabel(trailer));
 
 const STATUS_LABEL = {

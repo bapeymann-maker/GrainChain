@@ -8,6 +8,7 @@
 
 import { getReference } from "./db.js";
 import { createHaul } from "./haul.js";
+import { createTransfer } from "./transfer.js";
 import { APP_VERSION, COLORS, HEAD, BODY, h, badge, bigButton, linkButton } from "./ui.js";
 
 const TRUCKS = ["U1", "U2", "U3", "U4", "U5", "U6", "U7", "U8"];
@@ -26,6 +27,7 @@ const state = {
   destinations: [],
   recentShipments: [],
   trailerContext: [], // per trailer: newest affidavit + newest recorded use (pre-fills the truck affidavit)
+  rigPlates: [], // our trucks' and trailers' license plates (entered on the owner page's Rigs tab)
 };
 
 let root = null;
@@ -38,15 +40,17 @@ function setState(patch) {
 }
 
 const haul = createHaul({ state, setState, h, bigButton, linkButton, badge, COLORS, HEAD, BODY, TRUCKS, TRUCK_BUSHELS });
+const transfer = createTransfer({ state, setState, h, bigButton, linkButton, badge, COLORS, HEAD, BODY });
 
 async function refreshReference() {
-  const [bins, fields, workers, destinations, recentShipments, trailerContext] = await Promise.all([
+  const [bins, fields, workers, destinations, recentShipments, trailerContext, rigPlates] = await Promise.all([
     getReference("bins"),
     getReference("fields"),
     getReference("workers"),
     getReference("destinations"),
     getReference("recent_shipments"),
     getReference("trailer_context"),
+    getReference("rig_plates"),
   ]);
   Object.assign(state, {
     bins: bins || [],
@@ -55,6 +59,7 @@ async function refreshReference() {
     destinations: destinations || [],
     recentShipments: recentShipments || [],
     trailerContext: trailerContext || [],
+    rigPlates: rigPlates || [],
   });
   // Background syncs refresh this every ~30s. If someone is mid-typing,
   // update the data quietly instead of re-drawing the screen — a redraw
@@ -201,6 +206,12 @@ function homeScreen() {
     })
   );
   wrap.appendChild(
+    bigButton("Bin to bin transfer", {
+      sub: "Moving grain from one bin to another — no buyer, no scale ticket needed",
+      onClick: () => transfer.begin(),
+    })
+  );
+  wrap.appendChild(
     bigButton("Truck affidavit", {
       sub: "Sign before you load organic or transitional grain — from a field or a bin",
       onClick: () => haul.beginAffidavitFlow(),
@@ -243,7 +254,7 @@ function render() {
   const body = h("div", {
     style: "flex:1;width:100%;max-width:560px;margin:0 auto;box-sizing:border-box;padding:18px 16px 32px;display:flex;flex-direction:column;gap:16px;",
   });
-  const screens = { login: loginScreen, home: homeScreen, ...haul.screens };
+  const screens = { login: loginScreen, home: homeScreen, ...haul.screens, ...transfer.screens };
   body.appendChild((screens[state.screen] || loginScreen)());
   frame.appendChild(body);
   frame.appendChild(h("div", { "data-role": "app-version", style: `text-align:center;font-size:11px;color:${COLORS.textMuted};padding:0 0 16px;` }, `GrainChain Deliveries · v${APP_VERSION}`));
@@ -253,7 +264,7 @@ function render() {
   // lists scroll the previously used one into view.
   if (state.screen !== lastScreen) {
     window.scrollTo(0, 0);
-    if (state.screen === "haulBin" || state.screen === "haulField") {
+    if (state.screen === "haulBin" || state.screen === "haulField" || state.screen === "transferFrom" || state.screen === "transferTo") {
       const sel = root.querySelector('[data-selected="true"]');
       if (sel) sel.scrollIntoView({ block: "center", behavior: "auto" });
     }
