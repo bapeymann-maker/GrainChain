@@ -27,6 +27,7 @@ const state = {
   destinations: [],
   recentShipments: [],
   trailerContext: [], // per trailer: newest affidavit + newest recorded use (pre-fills the truck affidavit)
+  railcars: [], // open railcars (numbers) a driver can pick for a rail load
   rigPlates: [], // our trucks' and trailers' license plates (entered on the owner page's Rigs tab)
 };
 
@@ -43,7 +44,7 @@ const haul = createHaul({ state, setState, h, bigButton, linkButton, badge, COLO
 const transfer = createTransfer({ state, setState, h, bigButton, linkButton, badge, COLORS, HEAD, BODY });
 
 async function refreshReference() {
-  const [bins, fields, workers, destinations, recentShipments, trailerContext, rigPlates] = await Promise.all([
+  const [bins, fields, workers, destinations, recentShipments, trailerContext, rigPlates, railcars] = await Promise.all([
     getReference("bins"),
     getReference("fields"),
     getReference("workers"),
@@ -51,6 +52,7 @@ async function refreshReference() {
     getReference("recent_shipments"),
     getReference("trailer_context"),
     getReference("rig_plates"),
+    getReference("railcar_choices"),
   ]);
   Object.assign(state, {
     bins: bins || [],
@@ -60,6 +62,7 @@ async function refreshReference() {
     recentShipments: recentShipments || [],
     trailerContext: trailerContext || [],
     rigPlates: rigPlates || [],
+    railcars: railcars || [],
   });
   // Background syncs refresh this every ~30s. If someone is mid-typing,
   // update the data quietly instead of re-drawing the screen — a redraw

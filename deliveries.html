@@ -38,7 +38,7 @@
     import { pendingCount } from "/src/db.js";
     import { mountApp } from "/src/deliveries.js";
     import { SUPABASE_URL, SUPABASE_ANON_KEY, configProblem } from "/src/config.js";
-    import { watchForUpdates, showUpdateBanner } from "/src/updates.js";
+    import { watchForUpdates, showUpdateBanner, checkForUpdatesOnResume } from "/src/updates.js";
 
     const statusEl = document.getElementById("sync-status");
 
@@ -80,7 +80,7 @@
       initSync({
         supabaseUrl: SUPABASE_URL,
         supabaseAnonKey: SUPABASE_ANON_KEY,
-        reference: ["bins", "fields", "workers", "destinations", "recent_shipments", "trailer_context"],
+        reference: ["bins", "fields", "workers", "destinations", "recent_shipments", "trailer_context", "rig_plates", "railcar_choices"],
         onStatusChange: renderStatus,
       });
       pendingCount().then((n) => {
@@ -92,6 +92,9 @@
 
     // Offer a reload when a newer copy of the app has been installed behind this page.
     watchForUpdates({ show: () => showUpdateBanner() });
+    // ...and look for one whenever the app comes back to the foreground, since a
+    // phone that's only ever resumed (never reloaded) wouldn't otherwise check.
+    checkForUpdatesOnResume();
 
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {

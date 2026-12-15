@@ -52,6 +52,8 @@ const ALL_REFERENCE_TABLES = [
   { key: "trailer_context", endpoint: "trailer_context" },
   // Our trucks' and trailers' license plates, kept on the owner page's Rigs tab
   { key: "rig_plates", endpoint: "rig_plates" },
+  // Railcars still open (not settled), so a driver can pick one instead of typing it — see add-kiosk-railcars.sql
+  { key: "railcar_choices", endpoint: "railcar_choices" },
 ];
 // Each page says which of these it needs via initSync({ reference: [...] });
 // the kiosk (index.html) passes nothing and gets the original three.
@@ -396,6 +398,8 @@ function toShipmentRow(s) {
   if (s.truckPlate) row.truck_plate = s.truckPlate;
   if (s.trailerPlate) row.trailer_plate = s.trailerPlate;
   if (s.carrierName) row.carrier_name = s.carrierName;
+  // The railcar a driver put the load in (add-kiosk-railcars.sql). Only sent when there is one.
+  if (s.railcarNumber) row.railcar_number = s.railcarNumber;
   return row;
 }
 

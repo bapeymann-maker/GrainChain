@@ -32,7 +32,7 @@ export const BODY = "font-family:Inter,-apple-system,'Segoe UI',sans-serif;";
 // anyone can see what a phone is actually running (a Home Screen app on iPhone
 // can hold on to an old copy). Keep it equal to the number in sw.js's
 // CACHE_NAME — bump both together; the test suite checks they match.
-export const APP_VERSION = "36";
+export const APP_VERSION = "37";
 
 // Hauls by outside drivers use their own truck and trailer, which have no
 // number of ours. They're stored as the literal text "External" in the same

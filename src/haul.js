@@ -13,7 +13,7 @@
 import { queueShipment, queueTicket, queueAffidavit, getAllShipments, getAllTickets, getAllAffidavits, saveTicketDraft, getTicketDraft, clearTicketDraft } from "./db.js";
 import { syncSoon } from "./sync.js";
 import { createAffidavit, needsAffidavit } from "./affidavit.js";
-import { EXTERNAL, trailerLabel, rigText } from "./ui.js";
+import { EXTERNAL, trailerLabel, rigText, normalizePlate, normalizeCarrier } from "./ui.js";
 
 const CROPS = ["Corn", "Soybeans", "Oats"];
 const HAUL_WINDOW_MS = 4 * 24 * 60 * 60 * 1000; // matches recent_shipments view
@@ -53,6 +53,11 @@ export function createHaul(ctx) {
     // Set when the driver would rather sign a new affidavit than use the one
     // already signed for this bin and trailer.
     signNew: false,
+    // An outside driver's plates and trucking company, as typed. (Our own
+    // rigs' plates come from the Rigs list instead — see rigDetails().)
+    truckPlate: "",
+    trailerPlate: "",
+    carrierName: "",
     // The id the haul about to be saved WILL have — made up front so the
     // truck affidavit signed just before it can point at it.
     pendingClientId: null,
@@ -68,6 +73,7 @@ export function createHaul(ctx) {
     fieldCrop: "All",
     fieldQuery: "",
     destId: null,
+    railcar: "", // railcar number for a rail load (picked from the open cars, or typed)
     crop: null,
     estMode: "full", // "full" | "custom" | "none" ("none" = not known yet; only offered for an outside trailer)
     estUnit: "bu", // "bu" | "lb"
@@ -154,6 +160,40 @@ export function createHaul(ctx) {
     return destLabel(x.destination_id);
   };
   const rigLabel = (x) => rigText(x.truck, x.trailer);
+
+  // ---------- License plates ----------
+  // One of our own trucks / trailers: its plate from the Rigs list (kept on the
+  // owner page), or null if none has been entered.
+  const plateOf = (kind, labelText) => {
+    const r = (state.rigPlates || []).find((x) => x.kind === kind && x.label === labelText);
+    return r && r.plate ? r.plate : null;
+  };
+  // What a haul or affidavit records about the vehicles: our own rigs' plates
+  // looked up, an outside truck's / trailer's as typed, plus the trucking
+  // company when any part of the rig is outside. `error` is set when something
+  // typed isn't a usable plate. Only what's relevant is checked — a plate typed
+  // for an outside truck is ignored once an own truck is chosen instead.
+  function rigDetails() {
+    const external = haul.truck === EXTERNAL || haul.trailer === EXTERNAL;
+    const typedTruck = normalizePlate(haul.truckPlate);
+    const typedTrailer = normalizePlate(haul.trailerPlate);
+    const carrier = normalizeCarrier(haul.carrierName);
+    return {
+      truckPlate: haul.truck === EXTERNAL ? typedTruck.value : plateOf("truck", haul.truck),
+      trailerPlate: haul.trailer === EXTERNAL ? typedTrailer.value : plateOf("trailer", haul.trailer),
+      carrierName: external ? carrier.value : null,
+      error:
+        (haul.truck === EXTERNAL && !typedTruck.ok && typedTruck.error) ||
+        (haul.trailer === EXTERNAL && !typedTrailer.ok && typedTrailer.error) ||
+        (external && !carrier.ok && carrier.error) ||
+        "",
+    };
+  }
+  const clearTypedRig = () => {
+    haul.truckPlate = "";
+    haul.trailerPlate = "";
+    haul.carrierName = "";
+  };
   // Places drivers typed in the last few days, so the next driver can tap
   // one instead of re-typing it (keeps the spelling consistent).
   function recentCustomDestinations() {
@@ -256,8 +296,36 @@ export function createHaul(ctx) {
       );
       return g;
     };
+    // Under each row: for an outside truck / trailer, a box to type its plate;
+    // for one of ours, its plate as a reassurance that it's the right vehicle.
+    const plateBox = (text, key, placeholder, capitalize) =>
+      h("div", { style: "display:flex;flex-direction:column;gap:6px;" }, [
+        label(text),
+        h("input", {
+          type: "text",
+          placeholder,
+          value: haul[key],
+          autocapitalize: capitalize,
+          autocomplete: "off",
+          "data-plate-box": key,
+          style: inputStyle,
+          oninput: (e) => {
+            haul[key] = e.target.value;
+            haul.error = "";
+          },
+        }),
+      ]);
+    const knownPlate = (kind, value) => {
+      const p = value && value !== EXTERNAL ? plateOf(kind, value) : null;
+      return p ? h("div", { "data-role": `${kind}-plate`, style: `font-size:13px;color:${COLORS.textMuted};` }, `Plate: ${p}`) : null;
+    };
     add(wrap, label("Truck #"), grid(TRUCK_NUMBERS, haul.truck, (v) => (haul.truck = v), "External truck"));
+    add(wrap, haul.truck === EXTERNAL ? plateBox("License plate of the truck (optional)", "truckPlate", "e.g. ABC 123", "characters") : knownPlate("truck", haul.truck));
     add(wrap, label("Trailer"), grid(TRUCKS, haul.trailer, (v) => (haul.trailer = v), "External trailer"));
+    add(wrap, haul.trailer === EXTERNAL ? plateBox("License plate of the trailer (optional)", "trailerPlate", "e.g. XY 7788", "characters") : knownPlate("trailer", haul.trailer));
+    if (haul.truck === EXTERNAL || haul.trailer === EXTERNAL) {
+      add(wrap, plateBox("Trucking company (optional)", "carrierName", "e.g. Schmidt Trucking", "words"));
+    }
     add(wrap, errorLine(haul.error));
     add(
       wrap,
@@ -269,6 +337,15 @@ export function createHaul(ctx) {
             rerender();
             return;
           }
+          const typed = rigDetails();
+          if (typed.error) {
+            haul.error = typed.error;
+            rerender();
+            return;
+          }
+          // keep the tidied versions, so what's on the next screens is what gets saved
+          if (haul.truck === EXTERNAL) haul.truckPlate = typed.truckPlate || "";
+          if (haul.trailer === EXTERNAL) haul.trailerPlate = typed.trailerPlate || "";
           haul.error = "";
           setState({ screen: "haulOrigin" });
         },
@@ -626,10 +703,14 @@ export function createHaul(ctx) {
     }
     add(wrap, title("Confirm haul"));
 
+    const plates = rigDetails();
     const rows = [
       ["Driver", state.worker.name],
       ["Truck", haul.truck === EXTERNAL ? "External truck" : `#${haul.truck}`],
+      ...(plates.truckPlate ? [["Truck plate", plates.truckPlate]] : []),
       ["Trailer", trailerLabel(haul.trailer)],
+      ...(plates.trailerPlate ? [["Trailer plate", plates.trailerPlate]] : []),
+      ...(plates.carrierName ? [["Trucking company", plates.carrierName]] : []),
       isField
         ? ["From field", `${field.name}${field.acres ? " · " + fmtNum(field.acres, 1) + " ac" : ""}`]
         : ["From bin", `${bin.name} (${bin.site})`],
@@ -767,6 +848,22 @@ export function createHaul(ctx) {
       );
     }
 
+    // Rail load? Pick the car it's going in, or type its number if it isn't on the list.
+    add(wrap, label("Going in a railcar? (optional)"));
+    const openCars = (state.railcars || []).filter((c) => (haul.destCustom ? !c.destination_id : c.destination_id === haul.destId));
+    if (openCars.length) {
+      add(wrap, h("div", { style: "display:flex;gap:8px;flex-wrap:wrap;" }, openCars.map((c) =>
+        h("button", {
+          "data-car": c.car_number,
+          style: `${choiceStyle(haul.railcar === c.car_number)}padding:10px 14px;font-size:14px;`,
+          onclick: () => { haul.railcar = haul.railcar === c.car_number ? "" : c.car_number; haul.error = ""; rerender(); },
+        }, c.car_number))));
+    }
+    add(wrap, h("input", {
+      "data-field": "railcar", placeholder: openCars.length ? "or type a car number, e.g. TCWR410028" : "Car number, e.g. TCWR410028",
+      value: haul.railcar, autocapitalize: "characters", style: inputStyle,
+      oninput: (e) => { haul.railcar = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""); haul.error = ""; },
+    }));
     add(wrap, errorLine(haul.error));
     if (needsAffidavit(originStatus)) {
       const kind = originStatus === "organic" ? "Organic" : "Transitional";
@@ -814,11 +911,27 @@ export function createHaul(ctx) {
       if (haul.estUnit === "bu") estBushels = v;
       else estWeightLb = v;
     }
+    if (haul.railcar && !/^[A-Z]{2,5}[0-9]{3,7}$/.test(haul.railcar)) {
+      haul.error = "A railcar number is letters then digits, like TCWR410028 — check it, or clear it if this isn't a rail load.";
+      rerender();
+      return;
+    }
     const originStatus = (isField ? field.status : bin.status) || null;
+    // Plates as they are TODAY, kept on the haul — so a plate changed later on
+    // the Rigs tab never rewrites a haul already made.
+    const plates = rigDetails();
+    if (plates.error) {
+      haul.error = plates.error;
+      rerender();
+      return;
+    }
     const payload = {
       workerId: state.worker.id,
       truck: haul.truck,
       trailer: haul.trailer,
+      truckPlate: plates.truckPlate,
+      trailerPlate: plates.trailerPlate,
+      carrierName: plates.carrierName,
       originType: isField ? "field" : "bin",
       binId: bin ? bin.id : null,
       fieldId: field ? field.id : null,
@@ -836,6 +949,7 @@ export function createHaul(ctx) {
       destinationLocation: haul.destCustom ? haul.destLocation || null : null,
       estBushels,
       estWeightLb,
+      railcarNumber: haul.railcar || null,
     };
 
     // Organic and transitional loads need a signed truck affidavit before
@@ -856,6 +970,9 @@ export function createHaul(ctx) {
           shipmentClientId: clientId,
           trailer: haul.trailer,
           truck: haul.truck,
+          truckPlate: plates.truckPlate,
+          trailerPlate: plates.trailerPlate,
+          carrierName: plates.carrierName,
           originType: isField ? "field" : "bin",
           fieldId: field ? field.id : null,
           binId: bin ? bin.id : null,
@@ -883,6 +1000,7 @@ export function createHaul(ctx) {
       await queueShipment(payload);
       haul.pendingClientId = null;
       haul.signNew = false;
+      clearTypedRig();
       await refreshLocal(true);
       const affidavitNote = affidavitRecord
         ? "Truck affidavit signed. "
@@ -891,11 +1009,12 @@ export function createHaul(ctx) {
         : "";
       haul.done = {
         title: "Haul started",
-        line: `${rigText(haul.truck, haul.trailer)} · ${originName} → ${destText(destination)}`,
+        line: `${rigText(haul.truck, haul.trailer)} · ${originName} → ${destText(destination)}${payload.railcarNumber ? " · car " + payload.railcarNumber : ""}`,
         note: affidavitNote + "When you get your scale ticket, open “Scale tickets” on the home screen to enter the numbers and take a photo of it.",
       };
       haul.estMode = "full";
       haul.estValue = "";
+      haul.railcar = "";
       haul.error = "";
       setState({ screen: "haulDone" });
       syncSoon();
@@ -916,6 +1035,7 @@ export function createHaul(ctx) {
   // From a FIELD. No haul is started: the load goes to a bin and is logged on
   // the kiosk, which is a different device — the owner page pairs the two.
   function beginFieldAffidavit(field) {
+    const plates = rigDetails();
     if (!needsAffidavit(field.status)) {
       haul.done = {
         title: "No affidavit needed",
@@ -930,6 +1050,9 @@ export function createHaul(ctx) {
         context: "field_load",
         trailer: haul.trailer,
         truck: haul.truck,
+        truckPlate: plates.truckPlate,
+        trailerPlate: plates.trailerPlate,
+        carrierName: plates.carrierName,
         originType: "field",
         fieldId: field.id,
         binId: null,
@@ -939,6 +1062,7 @@ export function createHaul(ctx) {
       summary: { from: `${field.name} (field)` },
       onSigned: async (record) => {
         await queueAffidavit(record);
+        clearTypedRig();
         await refreshLocal(true);
         haul.done = {
           title: "Affidavit signed",
@@ -957,6 +1081,7 @@ export function createHaul(ctx) {
   // loading; when the haul is started from this bin with this trailer it uses
   // this affidavit instead of asking again (see findPresignedAffidavit).
   function beginBinAffidavit(bin) {
+    const plates = rigDetails();
     if (!needsAffidavit(bin.status)) {
       haul.done = {
         title: "No affidavit needed",
@@ -971,6 +1096,9 @@ export function createHaul(ctx) {
         context: "bin_load",
         trailer: haul.trailer,
         truck: haul.truck,
+        truckPlate: plates.truckPlate,
+        trailerPlate: plates.trailerPlate,
+        carrierName: plates.carrierName,
         originType: "bin",
         fieldId: null,
         binId: bin.id,
@@ -980,6 +1108,7 @@ export function createHaul(ctx) {
       summary: { from: bin.name },
       onSigned: async (record) => {
         await queueAffidavit(record);
+        clearTypedRig();
         await refreshLocal(true);
         haul.done = {
           title: "Affidavit signed",
@@ -1020,6 +1149,7 @@ export function createHaul(ctx) {
 
   // Entry points from the home screen. Each resets what the other left behind.
   function beginHaulFlow() {
+    clearTypedRig();
     haul.mode = "haul";
     haul.pendingClientId = null;
     haul.signNew = false;
@@ -1027,6 +1157,7 @@ export function createHaul(ctx) {
     setState({ screen: "haulTrailer" });
   }
   function beginAffidavitFlow() {
+    clearTypedRig();
     haul.mode = "affidavit";
     haul.pendingClientId = null;
     haul.signNew = false;
