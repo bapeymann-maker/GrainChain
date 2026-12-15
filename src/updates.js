@@ -16,6 +16,29 @@ export function watchForUpdates({ serviceWorker = typeof navigator !== "undefine
   });
 }
 
+// A phone's browser only looks for a newer copy of the app when the page is
+// LOADED. A Home Screen app that's just switched away from and back to is
+// resumed, not reloaded — so a driver who never fully closes it could run an
+// old copy indefinitely. This asks the browser to look again whenever the app
+// comes back to the foreground, at most every few minutes. If a newer copy is
+// found it installs in the background and watchForUpdates() offers the reload.
+export function checkForUpdatesOnResume({ doc = typeof document !== "undefined" ? document : null, serviceWorker = typeof navigator !== "undefined" ? navigator.serviceWorker : null, minGapMs = 5 * 60 * 1000, now = () => Date.now() } = {}) {
+  if (!doc || !serviceWorker) return;
+  let lastCheck = now(); // loading the page just checked
+  doc.addEventListener("visibilitychange", async () => {
+    if (doc.visibilityState !== "visible") return;
+    if (now() - lastCheck < minGapMs) return;
+    lastCheck = now();
+    try {
+      const registration = await serviceWorker.getRegistration();
+      if (registration) await registration.update();
+    } catch {
+      // No signal, or the server didn't answer — fine, and worth trying again next time.
+      lastCheck = 0;
+    }
+  });
+}
+
 export function showUpdateBanner(doc = document, reload = () => location.reload()) {
   if (doc.getElementById("update-banner")) return;
   const bar = doc.createElement("div");

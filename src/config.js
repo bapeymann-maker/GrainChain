@@ -8,7 +8,7 @@
 // failing silently.
 
 export const SUPABASE_URL = "https://ewzlxjimbxwurzbjzbxw.supabase.co";
-export const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV3emx4amltYnh3dXJ6Ymp6Ynh3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk3NDA4NDksImV4cCI6MjEwNTMxNjg0OX0.wJTPNqDP07_129K_90X-SOb4oji8ZENWi4S9L0xjGQk";
+export const SUPABASE_ANON_KEY = "PASTE-YOUR-ANON-KEY-HERE";
 
 export function configProblem() {
   if (!SUPABASE_URL || /YOUR-|PASTE-/.test(SUPABASE_URL)) {

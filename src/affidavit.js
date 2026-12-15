@@ -290,7 +290,10 @@ export function createAffidavit(ctx) {
       );
     row("Driver", state.worker.name);
     if (s.base.truck) row("Truck", s.base.truck === EXTERNAL ? truckLabel(EXTERNAL) : `#${s.base.truck}`);
+    if (s.base.truckPlate) row("Truck plate", s.base.truckPlate);
     row("Trailer", trailerLabel(s.base.trailer));
+    if (s.base.trailerPlate) row("Trailer plate", s.base.trailerPlate);
+    if (s.base.carrierName) row("Trucking company", s.base.carrierName);
     row("Loading from", s.summary.from);
     if (s.base.crop) row("Crop", s.base.crop);
     card.appendChild(
