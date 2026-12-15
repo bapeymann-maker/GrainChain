@@ -211,6 +211,7 @@
       <button id="view-field-btn" class="view-btn">By Field</button>
       <button id="view-hauls-btn" class="view-btn">Hauls &amp; Tickets</button>
       <button id="view-contracts-btn" class="view-btn">Contracts</button>
+      <button id="view-railcars-btn" class="view-btn">Railcars</button>
       <button id="view-settlements-btn" class="view-btn">Settlements</button>
       <button id="refresh-btn" style="border:1px solid var(--border);background:var(--panel-alt);color:var(--text);border-radius:8px;padding:8px 14px;cursor:pointer;">Refresh</button>
     </div>
@@ -300,6 +301,27 @@
         <div id="contracts-list"></div>
       </div>
 
+      <div id="railcars-view" style="display:none;">
+        <div class="meta" style="margin-bottom:10px;">A railcar is loaded from several scale tickets, and the buyer settles the whole car. Add the car, put its tickets in it, then assign the car on the settlement.</div>
+        <button id="add-railcar-btn" class="view-btn" style="margin-bottom:14px;">+ Add railcar</button>
+        <div id="railcar-form" class="entry-form" style="display:none;">
+          <div class="form-grid">
+            <label>Car number<input id="rc-number" type="text" placeholder="TCWR410028" /></label>
+            <label>Buyer<select id="rc-destination"></select></label>
+            <label>Crop<input id="rc-crop" type="text" placeholder="Corn" /></label>
+            <label>Date loaded<input id="rc-date" type="date" /></label>
+            <label>Seal numbers<input id="rc-seals" type="text" /></label>
+          </div>
+          <label style="display:block;margin-top:10px;">Notes<textarea id="rc-notes" rows="2" style="width:100%;"></textarea></label>
+          <div style="margin-top:10px;display:flex;gap:8px;">
+            <button id="rc-save" class="view-btn active-view">Save railcar</button>
+            <button id="rc-cancel" class="view-btn">Cancel</button>
+          </div>
+          <div id="rc-msg" class="meta" style="margin-top:6px;"></div>
+        </div>
+        <div id="railcars-list"></div>
+      </div>
+
       <div id="settlements-view" style="display:none;">
         <button id="add-settlement-btn" class="view-btn" style="margin-bottom:14px;">+ Upload settlement</button>
         <div id="settlement-form" class="entry-form" style="display:none;">
@@ -368,7 +390,7 @@
     const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV3emx4amltYnh3dXJ6Ymp6Ynh3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk3NDA4NDksImV4cCI6MjEwNTMxNjg0OX0.wJTPNqDP07_129K_90X-SOb4oji8ZENWi4S9L0xjGQk";
     const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
     const CONFIG_PROBLEM = /YOUR-|PASTE-/.test(SUPABASE_URL + SUPABASE_ANON_KEY)
-      ? "This page isn't connected to Supabase yet: near the top of owner.html, paste your project's anon key (Supabase -> Project Settings -> API) in place of YOUR-ANON-KEY, then reload."
+      ? "This page isn't connected to Supabase yet: near the top of owner.html, paste your project's anon key (Supabase -> Project Settings -> API) in place of eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV3emx4amltYnh3dXJ6Ymp6Ynh3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk3NDA4NDksImV4cCI6MjEwNTMxNjg0OX0.wJTPNqDP07_129K_90X-SOb4oji8ZENWi4S9L0xjGQk, then reload."
       : null;
 
     const loginView = document.getElementById("login-view");
@@ -390,6 +412,8 @@
     const haulsRowsEl = document.getElementById("hauls-rows");
     const viewContractsBtn = document.getElementById("view-contracts-btn");
     const viewSettlementsBtn = document.getElementById("view-settlements-btn");
+    const viewRailcarsBtn = document.getElementById("view-railcars-btn");
+    const railcarsView = document.getElementById("railcars-view");
     const viewDashboardBtn = document.getElementById("view-dashboard-btn");
     const viewHarvestBtn = document.getElementById("view-harvest-btn");
     const viewYieldBtn = document.getElementById("view-yield-btn");
@@ -434,6 +458,8 @@
     let allPartners = [];
     let allContracts = [];
     let allSettlements = [];
+    let allRailcars = [], railcarsLoaded = false, railcarsMissing = false; // railcarsMissing: add-railcars.sql not run yet
+    const expandedRailcars = new Set();
     let contractsLoaded = false, settlementsLoaded = false;
     const expandedContracts = new Set();
     const expandedSettlements = new Set();
@@ -826,15 +852,15 @@
     haulsCsvBtnEl.addEventListener("click", downloadHaulsCsv);
     haulsDiffOnlyEl.addEventListener("change", render);
 
-    const VIEW_BTNS = { loads: viewLoadsBtn, field: viewFieldBtn, hauls: viewHaulsBtn, contracts: viewContractsBtn, settlements: viewSettlementsBtn, dashboard: viewDashboardBtn, harvest: viewHarvestBtn, yield: viewYieldBtn, bins: viewBinsBtn, affidavits: viewAffidavitsBtn, rigs: viewRigsBtn, editlog: viewEditLogBtn };
-    const VIEW_ELS = { loads: loadsTable, field: fieldTable, hauls: haulsTable, contracts: contractsView, settlements: settlementsView, dashboard: dashboardView, harvest: harvestView, yield: yieldView, bins: binsView, affidavits: affidavitsView, rigs: rigsView, editlog: editLogView };
+    const VIEW_BTNS = { loads: viewLoadsBtn, field: viewFieldBtn, hauls: viewHaulsBtn, contracts: viewContractsBtn, settlements: viewSettlementsBtn, railcars: viewRailcarsBtn, dashboard: viewDashboardBtn, harvest: viewHarvestBtn, yield: viewYieldBtn, bins: viewBinsBtn, affidavits: viewAffidavitsBtn, rigs: viewRigsBtn, editlog: viewEditLogBtn };
+    const VIEW_ELS = { loads: loadsTable, field: fieldTable, hauls: haulsTable, contracts: contractsView, settlements: settlementsView, railcars: railcarsView, dashboard: dashboardView, harvest: harvestView, yield: yieldView, bins: binsView, affidavits: affidavitsView, rigs: rigsView, editlog: editLogView };
 
     async function ensureContracts() {
       if (!contractsLoaded) { await ensureDestinations(); await ensureHauls(); await fetchContracts(); }
     }
     async function ensureSettlements() {
       // contracts too: a settlement has to be able to show how its loads were split across them
-      if (!settlementsLoaded) { await ensureDestinations(); await ensureHauls(); await ensurePartners(); await ensureContracts(); await fetchSettlements(); }
+      if (!settlementsLoaded) { await ensureDestinations(); await ensureHauls(); await ensurePartners(); await ensureContracts(); await ensureRailcars(); await fetchSettlements(); }
     }
     async function ensureLoads() {
       if (allLoads.length === 0) await fetchLoads();
@@ -874,6 +900,7 @@
         return;
       }
       if (mode === "contracts") await ensureContracts();
+      if (mode === "railcars") { await ensureDestinations(); await ensureHauls(); await ensureRailcars(); await ensureSettlements(); }
       if (mode === "settlements") await ensureSettlements();
       if (mode === "dashboard") {
         await Promise.all([ensureLoads(), ensureHauls(), ensureContracts(), ensureSettlements()]);
@@ -903,6 +930,7 @@
     viewHaulsBtn.addEventListener("click", () => switchView("hauls"));
     viewContractsBtn.addEventListener("click", () => switchView("contracts"));
     viewSettlementsBtn.addEventListener("click", () => switchView("settlements"));
+    viewRailcarsBtn.addEventListener("click", () => switchView("railcars"));
     viewDashboardBtn.addEventListener("click", () => switchView("dashboard"));
     viewHarvestBtn.addEventListener("click", () => switchView("harvest"));
     viewYieldBtn.addEventListener("click", () => switchView("yield"));
@@ -1023,6 +1051,8 @@
         renderContracts();
       } else if (viewMode === "settlements") {
         renderSettlements();
+      } else if (viewMode === "railcars") {
+        renderRailcars();
       } else if (viewMode === "harvest") {
         renderHarvest();
       } else if (viewMode === "yield") {
@@ -1309,6 +1339,7 @@
           haulId: s.client_id,
           // the truck affidavit signed beforehand that this haul used, if any
           affidavitClientId: s.affidavit_client_id || null,
+          railcarId: s.railcar_id || null,
           crop: s.crop,
           originType: s.origin_type,
           splitPartnerId: s.split_partner_id,
@@ -1473,7 +1504,7 @@
     function haulSummary(h) {
       if (!h) return "(load not found)";
       const date = h.departed_at ? new Date(h.departed_at).toLocaleDateString() : null;
-      return [h.ticketNumber && h.ticketNumber !== "—" ? `#${h.ticketNumber}` : null, date, h.driver, h.origin, h.driverNet].filter(Boolean).join(" · ");
+      return [h.ticketNumber && h.ticketNumber !== "—" ? `#${h.ticketNumber}` : null, date, h.driver, h.origin, h.driverNet, h.railcarId ? "car " + railcarNumber(h.railcarId) : null].filter(Boolean).join(" · ");
     }
 
     // Contracts and settlements are shown under a heading for each buyer. Buyers run A to Z (a buyer's
@@ -1989,7 +2020,7 @@
       (stRes.data || []).forEach((row) => {
         if (!byS.has(row.settlement_id)) byS.set(row.settlement_id, []);
         // bushels / contractId: set when this is a PART of a load (null = the whole load, as every older row is)
-        byS.get(row.settlement_id).push({ id: row.id, shipmentClientId: row.shipment_client_id, elevatorPaidShareOnly: row.elevator_paid_share_only, bushels: row.bushels ?? null, contractId: row.contract_id ?? null, settledBushels: row.settled_bushels ?? null });
+        byS.get(row.settlement_id).push({ id: row.id, railcarId: row.railcar_id ?? null, shipmentClientId: row.shipment_client_id, elevatorPaidShareOnly: row.elevator_paid_share_only, bushels: row.bushels ?? null, contractId: row.contract_id ?? null, settledBushels: row.settled_bushels ?? null });
       });
       allSettlements = (sRes.data || []).map((s) => ({ ...s, assignments: byS.get(s.id) || [] }));
       settlementsLoaded = true;
@@ -2095,6 +2126,275 @@
       if (error) { alert("Could not remove: " + error.message); return; }
       await fetchSettlements();
       render();
+    }
+
+    // ---------------------------------------------------------------- Railcars
+    // A railcar is loaded from several scale tickets (hauls); the buyer settles the whole CAR. A car holds hauls
+    // (shipments.railcar_id), and assigning the car to a settlement puts each of its hauls on that settlement,
+    // sharing out the car's settled bushels across them (settlement_tickets.railcar_id marks those rows).
+    const normCar = (v) => String(v == null ? "" : v).replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+    function railcarNumber(id) { const c = allRailcars.find((x) => x.id === id); return c ? c.car_number : "(car not found)"; }
+    const carHauls = (car) => allHauls.filter((h) => h.railcarId === car.id);
+    const carFullBu = (car) => carHauls(car).reduce((n, h) => n + ((h._ticket && h._ticket.net_bushels) || 0), 0);
+    const carOurBu = (car) => carHauls(car).reduce((n, h) => n + ourBushels(h), 0);
+    const carLb = (car) => carHauls(car).reduce((n, h) => n + ((h._ticket && h._ticket.net_lb) || 0), 0);
+    // the settlement rows a car has put on settlements: [{settlement, assignment}]
+    function carSettlementRows(car) {
+      const out = [];
+      allSettlements.forEach((st) => st.assignments.forEach((a) => { if (a.railcarId === car.id) out.push({ settlement: st, assignment: a }); }));
+      return out;
+    }
+    async function fetchRailcars() {
+      const { data, error } = await supabase.from("railcars").select("*").order("loaded_date", { ascending: false });
+      railcarsMissing = !!error;
+      allRailcars = error ? [] : data || [];
+      railcarsLoaded = true;
+    }
+    async function ensureRailcars() { if (!railcarsLoaded) await fetchRailcars(); }
+
+    // put a haul in a car (carId) or take it out (null). Needs the authenticator code like any other edit of a haul.
+    async function setHaulRailcar(haulIds, carId) {
+      if (!(await ensureEditSession())) { alert("Not saved — confirm your authenticator code first."); return false; }
+      for (const id of haulIds) {
+        const { data, error } = await supabase.from("shipments").update({ railcar_id: carId }).eq("client_id", id).select();
+        if (error || !data || data.length === 0) {
+          alert("NOT saved — " + (error ? (/Two-step sign-in required/i.test(error.message) ? "your sign-in hasn't confirmed its authenticator code. Confirm it and try again." : error.message + (/railcar_id/i.test(error.message) ? "\n\nRun add-railcars.sql in Supabase first." : "")) : "the change was not allowed (run add-railcars.sql in Supabase first)."));
+          return false;
+        }
+        const h = allHauls.find((x) => x.haulId === id);
+        if (h) { h.railcarId = carId; if (h._shipment) h._shipment.railcar_id = carId; }
+      }
+      return true;
+    }
+
+    const railcarFormEl = document.getElementById("railcar-form");
+    let editingRailcarId = null;
+    function openRailcarForm(car) {
+      editingRailcarId = car ? car.id : null;
+      document.getElementById("rc-destination").innerHTML = `<option value="">— buyer —</option>` + allDestinations.map((d) => `<option value="${escapeHtml(d.id)}">${escapeHtml(destName(d.id))}</option>`).join("");
+      document.getElementById("rc-number").value = car ? car.car_number : "";
+      document.getElementById("rc-destination").value = car && car.destination_id ? car.destination_id : "";
+      document.getElementById("rc-crop").value = car && car.crop ? car.crop : "";
+      document.getElementById("rc-date").value = car && car.loaded_date ? car.loaded_date : "";
+      document.getElementById("rc-seals").value = car && car.seal_numbers ? car.seal_numbers : "";
+      document.getElementById("rc-notes").value = car && car.notes ? car.notes : "";
+      document.getElementById("rc-msg").textContent = "";
+      document.getElementById("rc-save").textContent = car ? "Save changes" : "Save railcar";
+      railcarFormEl.style.display = "";
+    }
+    document.getElementById("add-railcar-btn").addEventListener("click", async () => {
+      await ensureDestinations();
+      if (railcarFormEl.style.display === "none" || editingRailcarId) openRailcarForm(null); else railcarFormEl.style.display = "none";
+    });
+    document.getElementById("rc-cancel").addEventListener("click", () => { railcarFormEl.style.display = "none"; editingRailcarId = null; });
+    document.getElementById("rc-save").addEventListener("click", async () => {
+      const msg = document.getElementById("rc-msg");
+      const number = normCar(document.getElementById("rc-number").value);
+      if (!number) { msg.textContent = "Type the car number first."; return; }
+      if (allRailcars.some((c) => normCar(c.car_number) === number && c.id !== editingRailcarId) && !window.confirm(`Car ${number} is already on the list (cars get reused). Add this loading as another entry?`)) return;
+      const payload = {
+        car_number: number,
+        destination_id: document.getElementById("rc-destination").value || null,
+        crop: document.getElementById("rc-crop").value.trim() || null,
+        loaded_date: document.getElementById("rc-date").value || null,
+        seal_numbers: document.getElementById("rc-seals").value.trim() || null,
+        notes: document.getElementById("rc-notes").value.trim() || null,
+      };
+      msg.textContent = "Saving…";
+      const q = editingRailcarId ? supabase.from("railcars").update(payload).eq("id", editingRailcarId) : supabase.from("railcars").insert(payload);
+      const { error } = await q;
+      if (error) { msg.textContent = "NOT saved — " + error.message + (/railcars/i.test(error.message) ? " (run add-railcars.sql in Supabase first)" : ""); return; }
+      railcarFormEl.style.display = "none";
+      editingRailcarId = null;
+      await fetchRailcars();
+      render();
+    });
+    async function deleteRailcar(car) {
+      const n = carHauls(car).length;
+      if (carSettlementRows(car).length) { alert("This car is on a settlement. Unassign it there first."); return; }
+      if (!window.confirm(`Delete car ${car.car_number}?${n ? ` Its ${plural(n, "ticket")} will go back to being plain hauls (nothing else changes).` : ""}`)) return;
+      if (n && !(await setHaulRailcar(carHauls(car).map((h) => h.haulId), null))) return;
+      const { error } = await supabase.from("railcars").delete().eq("id", car.id);
+      if (error) { alert("Could not delete: " + error.message); return; }
+      await fetchRailcars();
+      render();
+    }
+
+    function railcarStatus(car) {
+      const rows = carSettlementRows(car);
+      if (rows.length === 0) return { text: "Not settled", cls: "badge-unpaid" };
+      const settled = rows.reduce((n, r) => n + (r.assignment.settledBushels || 0), 0);
+      return { text: `On ${plural(new Set(rows.map((r) => r.settlement.id)).size, "settlement")} · ${fmtBuExact(settled)} settled`, cls: "badge-paid" };
+    }
+    function renderRailcars() {
+      const listEl = document.getElementById("railcars-list");
+      listEl.innerHTML = "";
+      if (railcarsMissing) { listEl.innerHTML = `<div style="color:#E2812B;font-size:13px;">The railcars table isn't in this database yet — run add-railcars.sql in the Supabase SQL Editor, then reload.</div>`; return; }
+      if (allRailcars.length === 0) { listEl.innerHTML = `<div style="color:var(--text-muted);font-size:13px;">No railcars yet — click "+ Add railcar" above.</div>`; return; }
+      let lastBuyer = Symbol();
+      orderByBuyer(allRailcars).forEach((car) => {
+        const buyer = car.destination_id || null;
+        if (buyer !== lastBuyer) {
+          lastBuyer = buyer;
+          const group = allRailcars.filter((x) => (x.destination_id || null) === buyer);
+          listEl.appendChild(buyerHeading(buyer, `${plural(group.length, "car")} · ${group.filter((x) => carSettlementRows(x).length === 0).length} not settled`));
+        }
+        const expanded = expandedRailcars.has(car.id);
+        const hs = carHauls(car);
+        const st = railcarStatus(car);
+        const card = document.createElement("div");
+        card.className = "item-card";
+        card.setAttribute("data-railcar", car.car_number);
+        const head = document.createElement("div");
+        head.className = "item-card-head";
+        const info = document.createElement("div");
+        info.style.flex = "1";
+        info.innerHTML = `
+          <div style="font-weight:600;">${expanded ? "▾" : "▸"} 🚃 ${escapeHtml(car.car_number)} <span class="badge ${st.cls}">${escapeHtml(st.text)}</span></div>
+          <div class="meta">${[car.crop, car.loaded_date ? new Date(car.loaded_date + "T12:00:00").toLocaleDateString() : null, plural(hs.length, "ticket"), hs.length ? fmtBuExact(carOurBu(car)) + " (" + Math.round(carLb(car)).toLocaleString() + " lb)" : null].filter(Boolean).map(escapeHtml).join(" · ")}</div>`;
+        head.appendChild(info);
+        head.addEventListener("click", (e) => {
+          if (e.target.closest("button")) return;
+          if (expandedRailcars.has(car.id)) expandedRailcars.delete(car.id); else expandedRailcars.add(car.id);
+          renderRailcars();
+        });
+        card.appendChild(head);
+        if (expanded) {
+          const detail = document.createElement("div");
+          detail.className = "item-detail";
+          detail.appendChild(editButtonRow("Edit car", "edit-railcar", () => openRailcarForm(car), { label: "Delete car", role: "delete-railcar", handler: () => deleteRailcar(car) }));
+          const bits = [car.seal_numbers ? "Seals: " + car.seal_numbers : null, car.notes].filter(Boolean);
+          if (bits.length) { const n = document.createElement("div"); n.className = "meta"; n.style.marginBottom = "10px"; n.textContent = bits.join(" · "); detail.appendChild(n); }
+          const lab = document.createElement("div");
+          lab.style.cssText = "font-size:12px;color:var(--text-muted);margin-bottom:6px;";
+          lab.textContent = `Scale tickets in this car (${hs.length})`;
+          detail.appendChild(lab);
+          const locked = carSettlementRows(car).length > 0;
+          if (hs.length === 0) { const n = document.createElement("div"); n.className = "meta"; n.textContent = "None yet — pick the tickets below."; detail.appendChild(n); }
+          sortByTicketNumber(hs, (h) => h.ticketNumber).forEach((h) => {
+            detail.appendChild(pickRow(haulSummary(h).replace(/ · car .*$/, ""), "Remove", async () => { if (locked) { alert("This car is on a settlement. Unassign it there before changing its tickets."); return; } if (await setHaulRailcar([h.haulId], null)) renderRailcars(); }));
+          });
+          // hauls that could go in: same buyer, not in any car yet, not already settled on their own
+          const cand = sortByTicketNumber(allHauls.filter((h) => !h.railcarId && h.checkStatus !== "none" && (!car.destination_id || h.destinationId === car.destination_id) && (!car.crop || !h.crop || String(h.crop).toLowerCase() === car.crop.toLowerCase()) && settlementRowsForHaul(h.haulId).length === 0), (h) => h.ticketNumber);
+          const lab2 = document.createElement("div");
+          lab2.style.cssText = "font-size:12px;color:var(--text-muted);margin:12px 0 6px;";
+          lab2.textContent = `Hauls to this buyer not in a car yet (${cand.length})`;
+          detail.appendChild(lab2);
+          const boxes = [];
+          cand.forEach((h) => {
+            const row = document.createElement("label");
+            row.style.cssText = "display:flex;gap:8px;align-items:center;font-size:13px;padding:3px 0;";
+            const cb = document.createElement("input"); cb.type = "checkbox"; cb.setAttribute("data-haul", h.haulId);
+            boxes.push(cb);
+            row.append(cb, document.createTextNode(haulSummary(h) + (h.splitPartnerId ? ` · ${haulSplitText(h)}` : "")));
+            detail.appendChild(row);
+          });
+          if (cand.length) {
+            const add = document.createElement("button");
+            add.className = "small-btn gold"; add.setAttribute("data-role", "add-to-car"); add.style.marginTop = "6px"; add.textContent = "Put checked tickets in this car";
+            add.addEventListener("click", async () => {
+              if (locked) { alert("This car is on a settlement. Unassign it there before changing its tickets."); return; }
+              const ids = boxes.filter((b) => b.checked).map((b) => b.getAttribute("data-haul"));
+              if (!ids.length) { alert("Check at least one ticket first."); return; }
+              if (await setHaulRailcar(ids, car.id)) renderRailcars();
+            });
+            detail.appendChild(add);
+          }
+          card.appendChild(detail);
+        }
+        listEl.appendChild(card);
+      });
+    }
+
+    // Put every ticket of a car on a settlement, sharing the car's settled bushels out across them in proportion to
+    // each ticket's bushels (our share of it, for a share-crop ticket). The document prints the whole car, so when
+    // some tickets are share-crop and the printed bushels are clearly more than our share, scale to our share.
+    function carShareOut(car, carBu) {
+      const hs = carHauls(car);
+      const our = hs.map((h) => ourBushels(h));
+      const sumOur = our.reduce((a, b) => a + b, 0), sumFull = carFullBu(car);
+      let total = Number(carBu);
+      if (sumFull > 0 && sumOur > 0 && sumOur < sumFull - 0.001 && total > sumOur * 1.1) total = (total * sumOur) / sumFull;
+      let given = 0;
+      return hs.map((h, i) => {
+        const bu = i === hs.length - 1 ? Math.round((total - given) * 100) / 100 : Math.round((sumOur > 0 ? (total * our[i]) / sumOur : total / hs.length) * 100) / 100;
+        given += bu;
+        return { haulId: h.haulId, bushels: bu };
+      });
+    }
+    async function assignCarToSettlement(car, settlementId, carBu) {
+      const hs = carHauls(car);
+      if (hs.length === 0) { alert("This car has no scale tickets in it yet — add them on the Railcars tab first."); return; }
+      const busy = hs.filter((h) => settlementRowsForHaul(h.haulId).length > 0);
+      if (busy.length) { alert(`${plural(busy.length, "ticket")} in this car (${busy.map((h) => "#" + h.ticketNumber).join(", ")}) already ${busy.length === 1 ? "is" : "are"} on a settlement. Remove ${busy.length === 1 ? "it" : "them"} there first.`); return; }
+      const shares = carBu != null && Number.isFinite(Number(carBu)) ? carShareOut(car, carBu) : hs.map((h) => ({ haulId: h.haulId, bushels: null }));
+      const rows = shares.map((x) => ({ settlement_id: settlementId, shipment_client_id: x.haulId, railcar_id: car.id, ...(x.bushels != null ? { settled_bushels: x.bushels } : {}) }));
+      let { error } = await supabase.from("settlement_tickets").insert(rows);
+      if (error && /settled_bushels/i.test(error.message)) { ({ error } = await supabase.from("settlement_tickets").insert(rows.map(({ settled_bushels, ...r }) => r))); }
+      if (error) { alert("Could not assign the car: " + error.message + (/railcar_id/i.test(error.message) ? "\n\nRun add-railcars.sql in Supabase first." : "")); return; }
+      await fetchSettlements();
+      await fetchContracts();
+      render();
+    }
+    async function unassignCar(car, settlementId) {
+      if (!window.confirm(`Take car ${car.car_number} off this settlement? Its tickets go back to unsettled.`)) return;
+      const { error } = await supabase.from("settlement_tickets").delete().eq("settlement_id", settlementId).eq("railcar_id", car.id);
+      if (error) { alert("Could not remove: " + error.message); return; }
+      await fetchSettlements();
+      await fetchContracts();
+      render();
+    }
+    function buildSettlementRailcars(s) {
+      const wrap = document.createElement("div");
+      wrap.setAttribute("data-role", "settlement-railcars");
+      const docCars = (Array.isArray(s.extracted_railcars) ? s.extracted_railcars : []).filter((d) => d && d.car_number);
+      const onThis = allRailcars.filter((c) => carSettlementRows(c).some((r) => r.settlement.id === s.id));
+      const docNums = new Set(docCars.map((d) => normCar(d.car_number)));
+      const open = allRailcars.filter((c) => !onThis.includes(c) && carSettlementRows(c).length === 0 && carHauls(c).length > 0 && (c.destination_id === s.destination_id || docNums.has(normCar(c.car_number))));
+      if (docCars.length === 0 && onThis.length === 0 && open.length === 0) return wrap;
+      wrap.style.cssText = "margin:12px 0;padding:8px 10px;border-left:2px solid var(--gold);";
+      const title = document.createElement("div");
+      title.style.cssText = "font-size:12px;color:var(--text-muted);margin-bottom:6px;";
+      title.textContent = "Railcars" + (docCars.length ? ` — the document lists ${plural(docCars.length, "car")}` : "");
+      wrap.appendChild(title);
+      const docFor = (c) => docCars.find((d) => normCar(d.car_number) === normCar(c.car_number));
+      onThis.forEach((c) => {
+        const mine = carSettlementRows(c).filter((r) => r.settlement.id === s.id);
+        const settled = mine.reduce((n, r) => n + (r.assignment.settledBushels || 0), 0);
+        wrap.appendChild(pickRow(`🚃 ${c.car_number} — ${plural(mine.length, "ticket")} · settled ${fmtBuExact(settled)} of ${fmtBuExact(carOurBu(c))} loaded`, "Unassign car", () => unassignCar(c, s.id)));
+      });
+      open.forEach((c) => {
+        const d = docFor(c);
+        const row = document.createElement("div");
+        row.setAttribute("data-car-row", c.car_number);
+        row.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0;font-size:13px;";
+        const lab = document.createElement("span");
+        lab.textContent = `🚃 ${c.car_number} — ${plural(carHauls(c).length, "ticket")} · ${fmtBuExact(carOurBu(c))} loaded${d ? " · on the document" : ""}`;
+        const inp = document.createElement("input");
+        inp.type = "number"; inp.step = "any"; inp.placeholder = "settled bu";
+        inp.setAttribute("data-role", "car-settled-bu");
+        inp.style.cssText = "width:110px;font-size:13px;padding:5px 8px;border-radius:6px;border:1px solid var(--border);background:var(--panel);color:var(--text);";
+        if (d && d.net_bu != null) inp.value = d.net_bu;
+        const btn = document.createElement("button");
+        btn.className = "small-btn gold"; btn.setAttribute("data-role", "assign-car"); btn.textContent = "Assign car";
+        btn.addEventListener("click", () => assignCarToSettlement(c, s.id, inp.value === "" ? null : Number(inp.value)));
+        row.append(lab, inp, btn);
+        wrap.appendChild(row);
+      });
+      docCars.filter((d) => !allRailcars.some((c) => normCar(c.car_number) === normCar(d.car_number))).forEach((d) => {
+        const w = document.createElement("div");
+        w.setAttribute("data-role", "car-unmatched");
+        w.style.cssText = "font-size:12px;color:#E2812B;margin:4px 0;";
+        w.textContent = `The document lists car ${d.car_number}${d.net_bu != null ? " (" + fmtBuExact(d.net_bu) + ")" : ""} but it isn't on the Railcars tab yet — add it there and put its scale tickets in it.`;
+        wrap.appendChild(w);
+      });
+      docCars.filter((d) => allRailcars.some((c) => normCar(c.car_number) === normCar(d.car_number) && carHauls(c).length === 0 && !onThis.includes(c))).forEach((d) => {
+        const w = document.createElement("div");
+        w.style.cssText = "font-size:12px;color:#E2812B;margin:4px 0;";
+        w.textContent = `Car ${d.car_number} is on the Railcars tab but has no scale tickets in it yet.`;
+        wrap.appendChild(w);
+      });
+      return wrap;
     }
     async function setSettlementPaid(id, paid, paidDateValue) {
       const payload = { paid, paid_date: paid ? paidDateValue || new Date().toISOString().slice(0, 10) : null };
@@ -2294,6 +2594,7 @@
             // number within itself — easiest ones to act on right at the top.
             eligible = [...eligible.filter(isOnSettlement), ...eligible.filter((h) => !isOnSettlement(h))];
           }
+          detail.appendChild(buildSettlementRailcars(s));
           const pickLabel = document.createElement("div");
           pickLabel.style.cssText = "font-size:12px;color:var(--text-muted);margin:12px 0 6px;";
           pickLabel.textContent = `Unassigned loads for this buyer (${eligible.length})`;
@@ -6844,7 +7145,7 @@ ${a.condition === "inspected_cleaned" ? `<h2>Cleaning method (all that apply)</h
           <td>${expanded ? "▾" : "▸"} ${time}</td>
           <td>${escapeHtml(r.driver)}</td>
           <td>${escapeHtml(r.origin)}</td>
-          <td>${escapeHtml(r.destination)}</td>
+          <td>${escapeHtml(r.destination)}${r.railcarId ? `<div class="meta" data-role="haul-car" style="font-size:11px;">🚃 ${escapeHtml(railcarNumber(r.railcarId))}</div>` : ""}</td>
           <td>${escapeHtml(r.rig)}${plateLine(r.truckPlate, r.trailerPlate, r.carrierName) ? `<div class="meta rig-plates" style="font-size:11px;">${escapeHtml(plateLine(r.truckPlate, r.trailerPlate, r.carrierName))}</div>` : ""}</td>
           <td>${escapeHtml(r.ticketNumber)}</td>
           <td class="ai-val">${r.aiGrossAt ? escapeHtml(new Date(r.aiGrossAt).toLocaleString()) : r.aiGrossText ? escapeHtml(r.aiGrossText) : "—"}</td>

@@ -21,6 +21,18 @@ const SCHEMA = {
   input_schema: {
     type: "object",
     properties: {
+      railcars: {
+        type: "array",
+        description: "Rail shipments: when the settlement is for whole railcars (a car number like TCWR410028, BNSF 123456, UP 12345) instead of, or as well as, individual scale tickets, one entry per car with the NET bushels settled for that car.",
+        items: {
+          type: "object",
+          properties: {
+            car_number: { type: "string", description: "The railcar number exactly as printed, e.g. TCWR410028." },
+            net_bu: { type: ["number", "null"], description: "The NET bushels the buyer settled on for this car, as printed (after any dockage). Null if not shown." },
+          },
+          required: ["car_number", "net_bu"],
+        },
+      },
       tickets: {
         type: "array",
         description: "One entry per ticket line on the settlement that shows a net bushel amount, so the owner can see what the buyer actually settled on after any dockage for moisture, test weight, damage or foreign material.",
@@ -47,7 +59,7 @@ const PROMPT = `You are reading a grain elevator settlement document. A settleme
 
 Find every distinct ticket number printed anywhere on the document and list them, exactly as printed. Only include numbers you can read with real confidence — skip anything blurry, cut off, or ambiguous rather than guessing at a digit. Do not include any other numbers from the document (dollar amounts, dates, bushel quantities, account or contract numbers, page numbers) — only actual scale ticket numbers. If the document has multiple pages, check all of them. If you genuinely cannot find any ticket numbers, return an empty list rather than guessing.
 
-Also fill in "tickets": for each ticket line, the ticket number and the NET bushels the buyer settled on for that ticket (the bushels after any dockage or shrink for moisture, test weight, damage or foreign material — not the gross bushels, not dollars). Use null for the bushels if a line shows none. The bushel amounts here are the one exception to "no other numbers".`;
+Also fill in "tickets": for each ticket line, the ticket number and the NET bushels the buyer settled on for that ticket (the bushels after any dockage or shrink for moisture, test weight, damage or foreign material — not the gross bushels, not dollars). Use null for the bushels if a line shows none. If the settlement is for whole railcars (a railcar number such as TCWR410028 with its net bushels), also fill in "railcars" with each car number and its net bushels; it is fine for "ticket_numbers" to be empty then. The bushel amounts here are the one exception to "no other numbers".`;
 
 module.exports = async function handler(req, res) {
   if (req.method !== "POST") return res.status(405).end();
@@ -108,6 +120,9 @@ module.exports = async function handler(req, res) {
     if (!toolUse) throw new Error("Model did not return a structured reading");
     const ticketNumbers = Array.isArray(toolUse.input.ticket_numbers) ? toolUse.input.ticket_numbers : [];
     // per-ticket settled bushels, as printed (null where the line shows none)
+    const railcarDetails = (Array.isArray(toolUse.input.railcars) ? toolUse.input.railcars : [])
+      .filter((r) => r && r.car_number)
+      .map((r) => ({ car_number: String(r.car_number).replace(/\s+/g, "").toUpperCase(), net_bu: typeof r.net_bu === "number" && Number.isFinite(r.net_bu) ? r.net_bu : null }));
     const ticketDetails = (Array.isArray(toolUse.input.tickets) ? toolUse.input.tickets : [])
       .filter((t) => t && t.ticket_number)
       .map((t) => ({ ticket_number: String(t.ticket_number), net_bu: typeof t.net_bu === "number" && Number.isFinite(t.net_bu) ? t.net_bu : null }));
@@ -125,7 +140,11 @@ module.exports = async function handler(req, res) {
       },
       body: JSON.stringify(body),
     });
-    let saveRes = await patch({ extracted_ticket_numbers: ticketNumbers, extracted_ticket_details: ticketDetails });
+    let saveRes = await patch({ extracted_ticket_numbers: ticketNumbers, extracted_ticket_details: ticketDetails, extracted_railcars: railcarDetails });
+    if (!saveRes.ok) {
+      // add-railcars.sql not run yet: keep what the older columns can hold
+      saveRes = await patch({ extracted_ticket_numbers: ticketNumbers, extracted_ticket_details: ticketDetails });
+    }
     if (!saveRes.ok) {
       // add-settled-bushels.sql not run yet (no extracted_ticket_details column): still save the ticket numbers
       saveRes = await patch({ extracted_ticket_numbers: ticketNumbers });
@@ -135,7 +154,7 @@ module.exports = async function handler(req, res) {
       throw new Error(`Could not save extracted ticket numbers (${saveRes.status}): ${bodyText}`);
     }
 
-    return res.status(200).json({ ok: true, ticket_numbers: ticketNumbers, tickets: ticketDetails });
+    return res.status(200).json({ ok: true, ticket_numbers: ticketNumbers, tickets: ticketDetails, railcars: railcarDetails });
   } catch (err) {
     console.error("read-settlement error", err);
     return res.status(500).json({ error: String(err.message || err) });
