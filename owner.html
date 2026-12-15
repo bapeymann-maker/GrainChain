@@ -459,7 +459,7 @@
     let allContracts = [];
     let allSettlements = [];
     let allRailcars = [], railcarsLoaded = false, railcarsMissing = false; // railcarsMissing: add-railcars.sql not run yet
-    const expandedRailcars = new Set();
+    const expandedRailcars = new Set(), showAllCarHauls = new Set();
     let contractsLoaded = false, settlementsLoaded = false;
     const expandedContracts = new Set();
     const expandedSettlements = new Set();
@@ -2275,10 +2275,18 @@
             detail.appendChild(pickRow(haulSummary(h).replace(/ · car .*$/, ""), "Remove", async () => { if (locked) { alert("This car is on a settlement. Unassign it there before changing its tickets."); return; } if (await setHaulRailcar([h.haulId], null)) renderRailcars(); }));
           });
           // hauls that could go in: same buyer, not in any car yet, not already settled on their own
-          const cand = sortByTicketNumber(allHauls.filter((h) => !h.railcarId && h.checkStatus !== "none" && (!car.destination_id || h.destinationId === car.destination_id) && (!car.crop || !h.crop || String(h.crop).toLowerCase() === car.crop.toLowerCase()) && settlementRowsForHaul(h.haulId).length === 0), (h) => h.ticketNumber);
+          const showAll = showAllCarHauls.has(car.id);
+          const free = allHauls.filter((h) => !h.railcarId && h.checkStatus !== "none" && settlementRowsForHaul(h.haulId).length === 0);
+          const sameBuyerCrop = (h) => (!car.destination_id || h.destinationId === car.destination_id) && (!car.crop || !h.crop || String(h.crop).toLowerCase().startsWith(car.crop.toLowerCase().slice(0, 4)));
+          const cand = sortByTicketNumber(showAll ? free : free.filter(sameBuyerCrop), (h) => h.ticketNumber);
           const lab2 = document.createElement("div");
-          lab2.style.cssText = "font-size:12px;color:var(--text-muted);margin:12px 0 6px;";
-          lab2.textContent = `Hauls to this buyer not in a car yet (${cand.length})`;
+          lab2.style.cssText = "font-size:12px;color:var(--text-muted);margin:12px 0 6px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;";
+          lab2.append(document.createTextNode(showAll ? `Every haul not in a car or on a settlement (${cand.length})` : `Hauls to this car's buyer and crop, not in a car yet (${cand.length})`));
+          const tog = document.createElement("button");
+          tog.className = "small-btn"; tog.setAttribute("data-role", "car-show-all");
+          tog.textContent = showAll ? "Only this buyer & crop" : `Show every haul (${free.length - free.filter(sameBuyerCrop).length} more hidden)`;
+          tog.addEventListener("click", () => { if (showAll) showAllCarHauls.delete(car.id); else showAllCarHauls.add(car.id); renderRailcars(); });
+          lab2.appendChild(tog);
           detail.appendChild(lab2);
           const boxes = [];
           cand.forEach((h) => {
@@ -2286,7 +2294,7 @@
             row.style.cssText = "display:flex;gap:8px;align-items:center;font-size:13px;padding:3px 0;";
             const cb = document.createElement("input"); cb.type = "checkbox"; cb.setAttribute("data-haul", h.haulId);
             boxes.push(cb);
-            row.append(cb, document.createTextNode(haulSummary(h) + (h.splitPartnerId ? ` · ${haulSplitText(h)}` : "")));
+            row.append(cb, document.createTextNode((showAll ? `[${h.destination}${h.crop ? " · " + h.crop : ""}] ` : "") + haulSummary(h) + (h.splitPartnerId ? ` · ${haulSplitText(h)}` : "")));
             detail.appendChild(row);
           });
           if (cand.length) {
